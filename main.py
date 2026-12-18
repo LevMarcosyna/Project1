@@ -25,45 +25,47 @@ DEFAULT_SETTINGS = {
 }
 SETTINGS_FILE = "settings.json"
 
+
 def load_settings():
     if os.path.exists(SETTINGS_FILE):
         try:
             with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
                 return json.load(f)
-        except:
+        except Exception:
             pass
     return DEFAULT_SETTINGS
+
 
 def save_settings(settings):
     with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
         json.dump(settings, f, ensure_ascii=False, indent=4)
+
 
 class LaundryApp(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Счётчик расхода порошка")
         self.geometry("1050x850")
-        self.configure(bg="#F4F6F9") # Мягкий серо-голубой фон
-        
+        self.configure(bg="#F4F6F9")
+
         self.settings = load_settings()
         self.names = []
         self.balanced_counts = None
-        
-        # Настройка стилей
+
         self.style = ttk.Style()
         self.style.theme_use('clam')
-        self.style.configure("Treeview", 
-                             background="#FFFFFF", 
-                             foreground="#333333", 
-                             rowheight=25, 
+        self.style.configure("Treeview",
+                             background="#FFFFFF",
+                             foreground="#333333",
+                             rowheight=25,
                              fieldbackground="#FFFFFF",
                              font=("Segoe UI", 9))
-        self.style.configure("Treeview.Heading", 
-                             font=("Segoe UI", 10, "bold"), 
-                             background="#E0E6ED", 
+        self.style.configure("Treeview.Heading",
+                             font=("Segoe UI", 10, "bold"),
+                             background="#E0E6ED",
                              foreground="#1F2D3D")
         self.style.map("Treeview", background=[('selected', '#4A90E2')])
-        
+
         self.create_menu()
         self.create_widgets()
 
@@ -81,46 +83,43 @@ class LaundryApp(tk.Tk):
         self.config(menu=menubar)
 
     def create_widgets(self):
-        # --- Таблица для отображения ---
         table_frame = tk.Frame(self, bg="#F4F6F9")
         table_frame.pack(fill="both", expand=True, padx=20, pady=(20, 10))
-        
+
         columns = ("name", "costume", "socks", "tshirt", "shorts", "form", "total")
         self.tree = ttk.Treeview(table_frame, columns=columns, show="headings", height=15)
-        
+
         self.tree.heading("name", text="Имя ФИО")
         self.tree.heading("total", text="кол-во вещей")
-        
+
         self.tree.column("name", width=200)
         self.tree.column("total", width=100, anchor="center")
         for col in columns[1:-1]:
             self.tree.column(col, width=90, anchor="center")
-        
+
         scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scrollbar.set)
-        
+
         self.tree.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
 
-        # --- Панель с итогами (под таблицей) ---
         self.info_frame = tk.Frame(self, bg="#FFFFFF", bd=1, relief="solid")
         self.info_frame.pack(fill="x", padx=20, pady=5)
-        
+
         font_bold = ("Segoe UI", 10, "bold")
-        
+
         self.lbl_weight = tk.Label(self.info_frame, text="Вес: 0.00000", bg="#FFFFFF", fg="#2C3E50", font=font_bold)
         self.lbl_weight.pack(side="left", padx=20, pady=10)
-        
+
         self.lbl_powder = tk.Label(self.info_frame, text="Порошок: 0.00000", bg="#FFFFFF", fg="#2C3E50", font=font_bold)
         self.lbl_powder.pack(side="left", padx=20, pady=10)
-        
+
         self.lbl_total_items = tk.Label(self.info_frame, text="Всего вещей: 0", bg="#FFFFFF", fg="#2C3E50", font=font_bold)
         self.lbl_total_items.pack(side="right", padx=20, pady=10)
-        
+
         self.lbl_per_day = tk.Label(self.info_frame, text="Вещей на день: 0.00", bg="#FFFFFF", fg="#2C3E50", font=font_bold)
         self.lbl_per_day.pack(side="right", padx=20, pady=10)
 
-        # --- Панель управления ---
         control_frame = tk.LabelFrame(self, text=" Параметры расчёта ", bg="#F4F6F9", fg="#2C3E50", font=font_bold, padx=10, pady=10)
         control_frame.pack(fill="x", padx=20, pady=10)
 
@@ -146,15 +145,14 @@ class LaundryApp(tk.Tk):
         rb_winter = tk.Radiobutton(control_frame, text="Зима", variable=self.season_var, value="Зима", command=self.update_headers, bg="#F4F6F9")
         rb_winter.grid(row=0, column=9)
 
-        # --- Кнопки действий ---
         btn_frame = tk.Frame(self, bg="#F4F6F9")
         btn_frame.pack(fill="x", padx=20, pady=(10, 20))
 
         btn_style = {"font": ("Segoe UI", 11, "bold"), "relief": "flat", "bd": 0, "height": 2, "cursor": "hand2"}
-        
+
         tk.Button(btn_frame, text="АВТОБАЛАНС", bg="#4CAF50", fg="white", activebackground="#45a049", command=self.autobalance, **btn_style).pack(side="left", expand=True, fill="x", padx=5)
         tk.Button(btn_frame, text="СОЗДАТЬ ЖУРНАЛ (DOCX)", bg="#2196F3", fg="white", activebackground="#1e88e5", command=self.generate_and_export_journal, **btn_style).pack(side="left", expand=True, fill="x", padx=5)
-        
+
         self.update_headers()
 
     def update_headers(self):
@@ -168,8 +166,9 @@ class LaundryApp(tk.Tk):
 
     def import_names(self):
         filepath = filedialog.askopenfilename(filetypes=[("Text files", "*.txt")])
-        if not filepath: return
-        
+        if not filepath:
+            return
+
         encodings = ['utf-8', 'windows-1251', 'cp866']
         content = None
         for enc in encodings:
@@ -179,11 +178,11 @@ class LaundryApp(tk.Tk):
                 break
             except UnicodeDecodeError:
                 continue
-                
+
         if content is None:
             messagebox.showerror("Ошибка", "Не удалось определить кодировку файла.")
             return
-            
+
         self.names = [line.strip() for line in content.splitlines() if line.strip()]
         self.tree.delete(*self.tree.get_children())
         for name in self.names:
@@ -197,116 +196,152 @@ class LaundryApp(tk.Tk):
         if not self.names:
             messagebox.showwarning("Внимание", "Сначала импортируйте список ФИО!")
             return
-            
+
         try:
             start_dt = datetime.strptime(self.start_date.get(), "%d.%m.%Y")
             end_dt = datetime.strptime(self.end_date.get(), "%d.%m.%Y")
         except ValueError:
             messagebox.showerror("Ошибка", "Неверный формат даты.")
             return
-            
+
         season = self.season_var.get()
         items = self.settings[season]
-        
-        # Масштабирование
+
+        small = len(self.names) < 20
         scale = len(self.names) / 20.0
-        target_weight = 100.01 * scale
-        target_powder = 3.00030 * scale
-        target_items = int(297 * scale)
+        eff_scale = 0.5 if small else scale
 
-        # 1. Носки (случайное число от 115 до 130)
-        socks_name = "носки х/б." if season == "Зима" else "носки беж."
-        base_socks = random.randint(115, 130)
-        socks_count = int(base_socks * scale)
-        
-        if socks_count > target_items - 40: 
-            socks_count = max(10, target_items // 2)
-            
-        socks_w = socks_count * items[socks_name]["weight"]
-        socks_p = socks_count * items[socks_name]["powder"]
+        if small:
+            base_w = 50.0
+            target_items = 148
+            form_limit = 20
+        else:
+            base_w = 100.0 * scale
+            target_items = int(297 * scale)
+            form_limit = 40
 
-        # 2. Форма (по субботам)
+        min_w = round(base_w - 0.01, 4)
+        max_w = round(base_w + 0.01, 4)
+        min_p = round(base_w * 0.03 - 0.0003, 5)
+        max_p = round(base_w * 0.03 + 0.0003, 5)
+
+        # Возможные цели с шагом 0.005 (так как веса кратны 0.005)
+        possible_targets = []
+        steps = int(round((max_w - min_w) / 0.005))
+        for i in range(steps + 1):
+            val = round(min_w + i * 0.005, 3)
+            if val <= max_w + 1e-6:
+                possible_targets.append(val)
+
+        chosen_target_w = random.choice(possible_targets)
+        chosen_target_p = round(chosen_target_w * 0.03, 5)
+
+        # 1. Форма
         saturdays = []
         curr = start_dt
         while curr <= end_dt:
-            if curr.weekday() == 5: saturdays.append(curr)
+            if curr.weekday() == 5:
+                saturdays.append(curr)
             curr += timedelta(days=1)
-            
+
         form_name = "форма ВКПО" if season == "Зима" else "форма беж."
-        form_count = min(len(saturdays) * 10, 40)
+        form_count = min(len(saturdays) * 10, form_limit)
         form_w = form_count * items[form_name]["weight"]
         form_p = form_count * items[form_name]["powder"]
 
-        # 3. Остальное
-        rem_items = target_items - socks_count - form_count
-        rem_w = target_weight - socks_w - form_w
-        
-        # Гарантируем минимум 30 шорт (с учетом масштаба)
-        min_shorts = int(30 * scale)
-        if min_shorts > rem_items:
-            min_shorts = rem_items // 2
+        # 2. Носки
+        socks_name = "носки х/б." if season == "Зима" else "носки беж."
+        min_socks = max(1, int(115 * eff_scale))
+        max_socks = max(min_socks, int(130 * eff_scale))
 
         costume_key = "Костюм сп."
         tshirt_key = "футболка сп."
         shorts_key = "шорты"
 
-        best_x, best_y, best_z = 0, 0, rem_items
-        min_diff = float('inf')
-        
-        # Ищем идеальную комбинацию x(костюмы) + y(футболки) + z(шорты) = rem_items
-        # при условии z >= min_shorts
-        for x in range(rem_items + 1):
-            for z in range(min_shorts, rem_items - x + 1):
-                y = rem_items - x - z
-                if y < 0: continue
-                
-                current_w = (x * items[costume_key]["weight"] + 
-                             y * items[tshirt_key]["weight"] + 
-                             z * items[shorts_key]["weight"])
-                
-                diff = abs(current_w - rem_w)
-                
-                if diff < min_diff:
-                    min_diff = diff
-                    best_x, best_y, best_z = x, y, z
-                
-                if diff < 0.01: # Если сошлось идеально, дальше не ищем
-                    break
-            if min_diff < 0.01:
-                break
+        min_costume = 1
+        min_tshirt = 1
+        min_shorts = max(1, int(30 * eff_scale))
 
-        pool_others = [costume_key] * best_x + [tshirt_key] * best_y + [shorts_key] * best_z
+        best = None
 
-        # Итоговые количества
+        for socks_count in range(min_socks, max_socks + 1):
+            rem_items = target_items - socks_count - form_count
+            if rem_items < min_costume + min_tshirt + min_shorts:
+                continue
+
+            socks_w = socks_count * items[socks_name]["weight"]
+            socks_p = socks_count * items[socks_name]["powder"]
+
+            for x in range(min_costume, rem_items - min_tshirt - min_shorts + 1):
+                max_z = rem_items - x - min_tshirt
+                for z in range(min_shorts, max_z + 1):
+                    y = rem_items - x - z
+                    if y < min_tshirt:
+                        continue
+
+                    cand_w = round(
+                        socks_w + form_w +
+                        x * items[costume_key]["weight"] +
+                        y * items[tshirt_key]["weight"] +
+                        z * items[shorts_key]["weight"], 4
+                    )
+
+                    if cand_w < min_w - 1e-6 or cand_w > max_w + 1e-6:
+                        continue
+
+                    cand_p = round(
+                        socks_p + form_p +
+                        x * items[costume_key]["powder"] +
+                        y * items[tshirt_key]["powder"] +
+                        z * items[shorts_key]["powder"], 5
+                    )
+
+                    if cand_p < min_p - 1e-6 or cand_p > max_p + 1e-6:
+                        continue
+
+                    diff = abs(cand_w - chosen_target_w) + abs(cand_p - chosen_target_p) * 50
+
+                    if best is None or diff < best[0]:
+                        best = (diff, socks_count, x, y, z)
+
+        if best is None:
+            socks_count = min_socks
+            rem_items = target_items - socks_count - form_count
+            x = max(min_costume, rem_items // 3)
+            z = max(min_shorts, rem_items // 3)
+            y = max(min_tshirt, rem_items - x - z)
+        else:
+            _, socks_count, x, y, z = best
+
+        pool_others = [costume_key] * x + [tshirt_key] * y + [shorts_key] * z
+
         counts = {k: 0 for k in items.keys()}
         counts[socks_name] = socks_count
         counts[form_name] = form_count
         for item in pool_others:
             counts[item] += 1
-            
-        self.balanced_counts = counts
-        total_w = sum(counts[k] * items[k]["weight"] for k in counts)
-        total_p = sum(counts[k] * items[k]["powder"] for k in counts)
 
-        # Обновляем панель итогов
+        self.balanced_counts = counts
+        total_w = round(sum(counts[k] * items[k]["weight"] for k in counts), 5)
+        total_p = round(sum(counts[k] * items[k]["powder"] for k in counts), 5)
+
         self.lbl_weight.config(text=f"Вес: {total_w:.5f}")
         self.lbl_powder.config(text=f"Порошок: {total_p:.5f}")
         self.lbl_total_items.config(text=f"Всего вещей: {sum(counts.values())}")
-        
+
         days_count = (end_dt - start_dt).days + 1
         self.lbl_per_day.config(text=f"Вещей на день: {sum(counts.values()) / days_count:.2f}")
 
-        # Распределяем вещи по людям для отображения в таблице
         flat_pool = []
         for item, c in counts.items():
             flat_pool.extend([item] * c)
         random.shuffle(flat_pool)
-        
+
         person_counts = {name: {item: 0 for item in items} for name in self.names}
         for i, item in enumerate(flat_pool):
             name = self.names[i % len(self.names)]
             person_counts[name][item] += 1
-            
+
         self.tree.delete(*self.tree.get_children())
         keys = list(items.keys())
         for name in self.names:
@@ -330,94 +365,93 @@ class LaundryApp(tk.Tk):
         end_dt = datetime.strptime(self.end_date.get(), "%d.%m.%Y")
         season = self.season_var.get()
         form_name = "форма ВКПО" if season == "Зима" else "форма беж."
-        
-        # Создаем пул вещей
+
         pool = []
         for k, v in self.balanced_counts.items():
             pool.extend([k] * v)
-            
+
         forms = [x for x in pool if x == form_name]
         others = [x for x in pool if x != form_name]
         random.shuffle(others)
-        
-        # Сетка дат
+
         dates = []
         curr = start_dt
         while curr <= end_dt:
             dates.append(curr)
             curr += timedelta(days=1)
-            
-        # Равномерное распределение по дням
+
         total_days = len(dates)
         total_items = len(pool)
         base_count = total_items // total_days
         remainder = total_items % total_days
-        
+
         daily_limits = [base_count] * total_days
         for i in range(remainder):
             daily_limits[i] += 1
-            
-        # Гарантия, что в последний день >= 3 вещей
+
         if daily_limits[-1] < 3:
             diff = 3 - daily_limits[-1]
             daily_limits[-1] = 3
-            for i in range(total_days-2, -1, -1):
+            for i in range(total_days - 2, -1, -1):
                 if daily_limits[i] > 3:
                     daily_limits[i] -= 1
                     diff -= 1
-                    if diff == 0: break
+                    if diff == 0:
+                        break
 
         self.schedule = []
         name_idx = 0
         form_idx = 0
         other_idx = 0
-        
+
         for i, date in enumerate(dates):
             limit = daily_limits[i]
             is_saturday = (date.weekday() == 5)
-            
+
             day_items = []
-            # В субботу выдаем формы (до 10 шт)
             if is_saturday and form_idx < len(forms):
                 take = min(10, len(forms) - form_idx)
-                day_items.extend(forms[form_idx:form_idx+take])
+                day_items.extend(forms[form_idx:form_idx + take])
                 form_idx += take
-                
-            # Добираем остальное до лимита дня
+
             remaining_limit = limit - len(day_items)
             if remaining_limit > 0 and other_idx < len(others):
                 take = min(remaining_limit, len(others) - other_idx)
-                day_items.extend(others[other_idx:other_idx+take])
+                day_items.extend(others[other_idx:other_idx + take])
                 other_idx += take
-                
-            # Записываем в журнал
+
             for item in day_items:
                 name = self.names[name_idx % len(self.names)]
                 self.schedule.append((date.strftime("%d.%m.%Y"), name, item))
                 name_idx += 1
-                
+
         return True
 
     def export_report(self):
         if not self.balanced_counts:
             messagebox.showwarning("Внимание", "Сначала нажмите 'Автобаланс'!")
             return
-            
+
         season = self.season_var.get()
         items = self.settings[season]
         end_dt = datetime.strptime(self.end_date.get(), "%d.%m.%Y")
-        months_ru = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
+        months_ru = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+                     "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
         month_name = months_ru[end_dt.month - 1]
         filename = f"Рапорт {self.platoon_var.get()} взвод {month_name} {season}.txt"
-        
-        filepath = filedialog.asksaveasfilename(defaultextension=".txt", initialfile=filename, filetypes=[("Text files", "*.txt")])
-        if not filepath: return
-            
+
+        filepath = filedialog.asksaveasfilename(
+            defaultextension=".txt", initialfile=filename,
+            filetypes=[("Text files", "*.txt")]
+        )
+        if not filepath:
+            return
+
         counts = self.balanced_counts
         total_items = sum(counts.values())
-        total_w = sum(counts[k] * items[k]["weight"] for k in counts)
-        total_p = sum(counts[k] * items[k]["powder"] for k in counts)
-        
+        total_w = round(sum(counts[k] * items[k]["weight"] for k in counts), 5)
+        total_p = round(sum(counts[k] * items[k]["powder"] for k in counts), 5)
+
         with open(filepath, "w", encoding="utf-8") as f:
             f.write("=================================================================\n")
             f.write("СВОДКА ПО КОЛИЧЕСТВУ ВЕЩЕЙ\n")
@@ -427,7 +461,7 @@ class LaundryApp(tk.Tk):
             f.write("-----------------------------------------------------------------\n")
             f.write("КОЛИЧЕСТВО ВЕЩЕЙ КАЖДОГО ВИДА:\n")
             f.write("-----------------------------------------------------------------\n\n")
-            
+
             idx = 1
             for item_name, count in counts.items():
                 if count > 0:
@@ -435,37 +469,43 @@ class LaundryApp(tk.Tk):
                     p = count * items[item_name]["powder"]
                     f.write(f"{idx}. {item_name:<20} : {count:5} шт. : {w:8.3f} кг. : {p:8.5f} кг. \n")
                     idx += 1
-                    
+
             f.write("\n-----------------------------------------------------------------\n")
             f.write(f"ВСЕГО ВЕЩЕЙ             : {total_items:5} шт. : {total_w:8.3f} кг. : {total_p:8.5f} кг. \n")
             f.write("-----------------------------------------------------------------\n")
-            
+
         messagebox.showinfo("Успех", f"Рапорт сохранен:\n{filepath}")
 
     def generate_and_export_journal(self):
         if not self.generate_schedule():
             return
-            
+
         season = self.season_var.get()
         end_dt = datetime.strptime(self.end_date.get(), "%d.%m.%Y")
-        months_ru = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
+        months_ru = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+                     "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
         month_name = months_ru[end_dt.month - 1]
         filename = f"Журнал {self.platoon_var.get()} взвод {month_name} {season}.docx"
-        
-        filepath = filedialog.asksaveasfilename(defaultextension=".docx", initialfile=filename, filetypes=[("Word Document", "*.docx")])
-        if not filepath: return
-            
+
+        filepath = filedialog.asksaveasfilename(
+            defaultextension=".docx", initialfile=filename,
+            filetypes=[("Word Document", "*.docx")]
+        )
+        if not filepath:
+            return
+
         doc = Document()
         table = doc.add_table(rows=0, cols=3)
-        
+
         for row_data in self.schedule:
             row_cells = table.add_row().cells
             row_cells[0].text = row_data[0]
             row_cells[1].text = row_data[1]
             row_cells[2].text = row_data[2]
-            
+
         doc.save(filepath)
         messagebox.showinfo("Успех", f"Журнал создан и сохранен:\n{filepath}")
+
 
 class SettingsWindow(tk.Toplevel):
     def __init__(self, parent):
@@ -475,31 +515,33 @@ class SettingsWindow(tk.Toplevel):
         self.configure(bg="#F4F6F9")
         self.parent = parent
         self.entries = {}
-        
+
         row = 0
         tk.Label(self, text="Сезон", bg="#F4F6F9", font=("Segoe UI", 9, "bold")).grid(row=row, column=0, pady=5)
         tk.Label(self, text="Вещь", bg="#F4F6F9", font=("Segoe UI", 9, "bold")).grid(row=row, column=1, pady=5)
         tk.Label(self, text="Вес (кг)", bg="#F4F6F9", font=("Segoe UI", 9, "bold")).grid(row=row, column=2, pady=5)
         tk.Label(self, text="Порошок (кг)", bg="#F4F6F9", font=("Segoe UI", 9, "bold")).grid(row=row, column=3, pady=5)
         row += 1
-        
+
         for season, items in parent.settings.items():
             for item_name, values in items.items():
                 tk.Label(self, text=season, bg="#F4F6F9").grid(row=row, column=0, sticky="w", padx=5)
                 tk.Label(self, text=item_name, bg="#F4F6F9").grid(row=row, column=1, sticky="w", padx=5)
-                
+
                 w_entry = tk.Entry(self, width=10, font=("Segoe UI", 9), relief="solid", bd=1)
                 w_entry.insert(0, str(values["weight"]))
                 w_entry.grid(row=row, column=2, padx=5, pady=2)
-                
+
                 p_entry = tk.Entry(self, width=10, font=("Segoe UI", 9), relief="solid", bd=1)
                 p_entry.insert(0, str(values["powder"]))
                 p_entry.grid(row=row, column=3, padx=5, pady=2)
-                
+
                 self.entries[(season, item_name)] = (w_entry, p_entry)
                 row += 1
-                
-        tk.Button(self, text="СОХРАНИТЬ", bg="#4CAF50", fg="white", font=("Segoe UI", 10, "bold"), relief="flat", bd=0, height=2, command=self.save, cursor="hand2").grid(row=row, column=0, columnspan=4, pady=20, sticky="ew", padx=20)
+
+        tk.Button(self, text="СОХРАНИТЬ", bg="#4CAF50", fg="white",
+                  font=("Segoe UI", 10, "bold"), relief="flat", bd=0, height=2,
+                  command=self.save, cursor="hand2").grid(row=row, column=0, columnspan=4, pady=20, sticky="ew", padx=20)
 
     def save(self):
         for (season, item_name), (w_entry, p_entry) in self.entries.items():
@@ -509,10 +551,11 @@ class SettingsWindow(tk.Toplevel):
             except ValueError:
                 messagebox.showerror("Ошибка", "Введите корректные числа!")
                 return
-        
+
         save_settings(self.parent.settings)
         messagebox.showinfo("Успех", "Настройки сохранены!")
         self.destroy()
+
 
 if __name__ == "__main__":
     app = LaundryApp()
