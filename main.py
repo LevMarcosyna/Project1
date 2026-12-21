@@ -225,7 +225,6 @@ class LaundryApp(tk.Tk):
         min_p = round(base_w * 0.03 - 0.0003, 5)
         max_p = round(base_w * 0.03 + 0.0003, 5)
 
-        # Возможные цели с шагом 0.005 (так как веса кратны 0.005)
         possible_targets = []
         steps = int(round((max_w - min_w) / 0.005))
         for i in range(steps + 1):
@@ -236,7 +235,6 @@ class LaundryApp(tk.Tk):
         chosen_target_w = random.choice(possible_targets)
         chosen_target_p = round(chosen_target_w * 0.03, 5)
 
-        # 1. Форма
         saturdays = []
         curr = start_dt
         while curr <= end_dt:
@@ -249,7 +247,6 @@ class LaundryApp(tk.Tk):
         form_w = form_count * items[form_name]["weight"]
         form_p = form_count * items[form_name]["powder"]
 
-        # 2. Носки
         socks_name = "носки х/б." if season == "Зима" else "носки беж."
         min_socks = max(1, int(115 * eff_scale))
         max_socks = max(min_socks, int(130 * eff_scale))
@@ -356,6 +353,37 @@ class LaundryApp(tk.Tk):
 
         messagebox.showinfo("Автобаланс", "Балансировка завершена!")
 
+    def _build_nonform_sequence(self, counts, max_run=3):
+        """Строит последовательность не-форм так, чтобы не было больше max_run одинаковых подряд."""
+        remaining = {k: v for k, v in counts.items() if v > 0}
+        seq = []
+        last = None
+        run = 0
+        total = sum(remaining.values())
+
+        for _ in range(total):
+            candidates = [
+                k for k, v in remaining.items()
+                if v > 0 and not (k == last and run >= max_run)
+            ]
+            if not candidates:
+                candidates = [k for k, v in remaining.items() if v > 0]
+
+            max_cnt = max(remaining[k] for k in candidates)
+            top = [k for k in candidates if remaining[k] == max_cnt]
+            choice = random.choice(top)
+
+            seq.append(choice)
+            remaining[choice] -= 1
+
+            if choice == last:
+                run += 1
+            else:
+                last = choice
+                run = 1
+
+        return seq
+
     def generate_schedule(self):
         if not self.balanced_counts:
             messagebox.showwarning("Внимание", "Сначала нажмите 'Автобаланс'!")
@@ -366,59 +394,74 @@ class LaundryApp(tk.Tk):
         season = self.season_var.get()
         form_name = "форма ВКПО" if season == "Зима" else "форма беж."
 
-        pool = []
-        for k, v in self.balanced_counts.items():
-            pool.extend([k] * v)
-
-        forms = [x for x in pool if x == form_name]
-        others = [x for x in pool if x != form_name]
-        random.shuffle(others)
-
         dates = []
         curr = start_dt
         while curr <= end_dt:
             dates.append(curr)
             curr += timedelta(days=1)
 
-        total_days = len(dates)
-        total_items = len(pool)
-        base_count = total_items // total_days
-        remainder = total_items % total_days
+        days_count = len(dates)
 
-        daily_limits = [base_count] * total_days
-        for i in range(remainder):
-            daily_limits[i] += 1
+        # 1. Формы — только по субботам, до 10 шт. Формы исключены из правила "не более 3 подряд".
+        forms_per_day = [0] * days_count
+        forms_left = self.balanced_counts.get(form_name, 0)
+        for i, date in enumerate(dates):
+            if date.weekday() == 5 and forms_left > 0:
+                take = min(10, forms_left)
+                forms_per_day[i] = take
+                forms_left -= take
 
-        if daily_limits[-1] < 3:
-            diff = 3 - daily_limits[-1]
-            daily_limits[-1] = 3
-            for i in range(total_days - 2, -1, -1):
-                if daily_limits[i] > 3:
-                    daily_limits[i] -= 1
-                    diff -= 1
-                    if diff == 0:
-                        break
+        # 2. Остальные вещи — последовательность с ограничением max_run=3.
+        others_counts = {
+            k: v for k, v in self.balanced_counts.items()
+            if k != form_name and v > 0
+        }
+        others_seq = self._build_nonform_sequence(others_counts, max_run=3)
+        others_total = len(others_seq)
 
+        # 3. Распределяем остальные вещи по дням, балансируя общее количество (формы + остальные).
+        others_per_day = [0] * days_count
+        for _ in range(others_total):
+            min_total = min(
+                forms_per_day[i] + others_per_day[i] for i in range(days_count)
+            )
+            candidates = [
+                i for i in range(days_count)
+                if forms_per_day[i] + others_per_day[i] == min_total
+            ]
+            idx = random.choice(candidates)
+            others_per_day[idx] += 1
+
+        # 4. Гарантия, что в последний день не менее 3 вещей.
+        last = days_count - 1
+        while forms_per_day[last] + others_per_day[last] < 3:
+            donor = None
+            for j in range(days_count - 1, -1, -1):
+                if j == last:
+                    continue
+                if forms_per_day[j] + others_per_day[j] > 3 and others_per_day[j] > 0:
+                    donor = j
+                    break
+            if donor is None:
+                break
+            others_per_day[donor] -= 1
+            others_per_day[last] += 1
+
+        # 5. Собираем журнал.
         self.schedule = []
         name_idx = 0
-        form_idx = 0
-        other_idx = 0
+        pos = 0
 
         for i, date in enumerate(dates):
-            limit = daily_limits[i]
-            is_saturday = (date.weekday() == 5)
-
             day_items = []
-            if is_saturday and form_idx < len(forms):
-                take = min(10, len(forms) - form_idx)
-                day_items.extend(forms[form_idx:form_idx + take])
-                form_idx += take
 
-            remaining_limit = limit - len(day_items)
-            if remaining_limit > 0 and other_idx < len(others):
-                take = min(remaining_limit, len(others) - other_idx)
-                day_items.extend(others[other_idx:other_idx + take])
-                other_idx += take
+            # В субботу сначала идут формы (их может быть много подряд — это разрешено).
+            if forms_per_day[i] > 0:
+                day_items.extend([form_name] * forms_per_day[i])
+
+            cnt = others_per_day[i]
+            day_items.extend(others_seq[pos:pos + cnt])
+            pos += cnt
 
             for item in day_items:
                 name = self.names[name_idx % len(self.names)]
