@@ -6,6 +6,8 @@ import json
 import os
 from docx import Document
 
+POWDER_RATIO = 0.03
+
 # --- Настройки по умолчанию ---
 DEFAULT_SETTINGS = {
     "Зима": {
@@ -26,17 +28,31 @@ DEFAULT_SETTINGS = {
 SETTINGS_FILE = "settings.json"
 
 
+def normalize_settings(settings):
+    for season, items in settings.items():
+        for item_name, values in items.items():
+            try:
+                w = float(values.get("weight", 0))
+            except Exception:
+                w = 0.0
+            values["weight"] = w
+            values["powder"] = round(w * POWDER_RATIO, 6)
+    return settings
+
+
 def load_settings():
     if os.path.exists(SETTINGS_FILE):
         try:
             with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
+                data = json.load(f)
+            return normalize_settings(data)
         except Exception:
             pass
-    return DEFAULT_SETTINGS
+    return normalize_settings(DEFAULT_SETTINGS.copy())
 
 
 def save_settings(settings):
+    normalize_settings(settings)
     with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
         json.dump(settings, f, ensure_ascii=False, indent=4)
 
@@ -206,6 +222,8 @@ class LaundryApp(tk.Tk):
 
         season = self.season_var.get()
         items = self.settings[season]
+        # На всякий случай синхронизируем порошок
+        normalize_settings(self.settings)
 
         small = len(self.names) < 20
         scale = len(self.names) / 20.0
@@ -222,18 +240,12 @@ class LaundryApp(tk.Tk):
 
         min_w = round(base_w - 0.01, 4)
         max_w = round(base_w + 0.01, 4)
-        min_p = round(base_w * 0.03 - 0.0003, 5)
-        max_p = round(base_w * 0.03 + 0.0003, 5)
+        min_p = round(base_w * POWDER_RATIO - 0.0003, 5)
+        max_p = round(base_w * POWDER_RATIO + 0.0003, 5)
 
-        possible_targets = []
-        steps = int(round((max_w - min_w) / 0.005))
-        for i in range(steps + 1):
-            val = round(min_w + i * 0.005, 3)
-            if val <= max_w + 1e-6:
-                possible_targets.append(val)
-
-        chosen_target_w = random.choice(possible_targets)
-        chosen_target_p = round(chosen_target_w * 0.03, 5)
+        # Непрерывная случайная цель в пределах допуска
+        chosen_target_w = random.uniform(min_w, max_w)
+        chosen_target_p = round(chosen_target_w * POWDER_RATIO, 5)
 
         saturdays = []
         curr = start_dt
@@ -259,7 +271,8 @@ class LaundryApp(tk.Tk):
         min_tshirt = 1
         min_shorts = max(1, int(30 * eff_scale))
 
-        best = None
+        best_valid = None
+        best_any = None
 
         for socks_count in range(min_socks, max_socks + 1):
             rem_items = target_items - socks_count - form_count
@@ -283,9 +296,6 @@ class LaundryApp(tk.Tk):
                         z * items[shorts_key]["weight"], 4
                     )
 
-                    if cand_w < min_w - 1e-6 or cand_w > max_w + 1e-6:
-                        continue
-
                     cand_p = round(
                         socks_p + form_p +
                         x * items[costume_key]["powder"] +
@@ -293,22 +303,30 @@ class LaundryApp(tk.Tk):
                         z * items[shorts_key]["powder"], 5
                     )
 
+                    # Лучший из любых (на случай, если идеал недостижим)
+                    diff_any = abs(cand_w - base_w)
+                    if best_any is None or diff_any < best_any[0]:
+                        best_any = (diff_any, socks_count, x, y, z)
+
+                    if cand_w < min_w - 1e-6 or cand_w > max_w + 1e-6:
+                        continue
                     if cand_p < min_p - 1e-6 or cand_p > max_p + 1e-6:
                         continue
 
                     diff = abs(cand_w - chosen_target_w) + abs(cand_p - chosen_target_p) * 50
+                    if best_valid is None or diff < best_valid[0]:
+                        best_valid = (diff, socks_count, x, y, z)
 
-                    if best is None or diff < best[0]:
-                        best = (diff, socks_count, x, y, z)
-
-        if best is None:
+        if best_valid is not None:
+            _, socks_count, x, y, z = best_valid
+        elif best_any is not None:
+            _, socks_count, x, y, z = best_any
+        else:
             socks_count = min_socks
             rem_items = target_items - socks_count - form_count
             x = max(min_costume, rem_items // 3)
             z = max(min_shorts, rem_items // 3)
             y = max(min_tshirt, rem_items - x - z)
-        else:
-            _, socks_count, x, y, z = best
 
         pool_others = [costume_key] * x + [tshirt_key] * y + [shorts_key] * z
 
@@ -354,7 +372,6 @@ class LaundryApp(tk.Tk):
         messagebox.showinfo("Автобаланс", "Балансировка завершена!")
 
     def _build_nonform_sequence(self, counts, max_run=3):
-        """Строит последовательность не-форм так, чтобы не было больше max_run одинаковых подряд."""
         remaining = {k: v for k, v in counts.items() if v > 0}
         seq = []
         last = None
@@ -402,7 +419,6 @@ class LaundryApp(tk.Tk):
 
         days_count = len(dates)
 
-        # 1. Формы — только по субботам, до 10 шт. Формы исключены из правила "не более 3 подряд".
         forms_per_day = [0] * days_count
         forms_left = self.balanced_counts.get(form_name, 0)
         for i, date in enumerate(dates):
@@ -411,7 +427,6 @@ class LaundryApp(tk.Tk):
                 forms_per_day[i] = take
                 forms_left -= take
 
-        # 2. Остальные вещи — последовательность с ограничением max_run=3.
         others_counts = {
             k: v for k, v in self.balanced_counts.items()
             if k != form_name and v > 0
@@ -419,7 +434,6 @@ class LaundryApp(tk.Tk):
         others_seq = self._build_nonform_sequence(others_counts, max_run=3)
         others_total = len(others_seq)
 
-        # 3. Распределяем остальные вещи по дням, балансируя общее количество (формы + остальные).
         others_per_day = [0] * days_count
         for _ in range(others_total):
             min_total = min(
@@ -432,7 +446,6 @@ class LaundryApp(tk.Tk):
             idx = random.choice(candidates)
             others_per_day[idx] += 1
 
-        # 4. Гарантия, что в последний день не менее 3 вещей.
         last = days_count - 1
         while forms_per_day[last] + others_per_day[last] < 3:
             donor = None
@@ -447,7 +460,6 @@ class LaundryApp(tk.Tk):
             others_per_day[donor] -= 1
             others_per_day[last] += 1
 
-        # 5. Собираем журнал.
         self.schedule = []
         name_idx = 0
         pos = 0
@@ -455,7 +467,6 @@ class LaundryApp(tk.Tk):
         for i, date in enumerate(dates):
             day_items = []
 
-            # В субботу сначала идут формы (их может быть много подряд — это разрешено).
             if forms_per_day[i] > 0:
                 day_items.extend([form_name] * forms_per_day[i])
 
@@ -554,16 +565,17 @@ class SettingsWindow(tk.Toplevel):
     def __init__(self, parent):
         super().__init__(parent)
         self.title("Настройки веса и порошка")
-        self.geometry("550x500")
+        self.geometry("600x550")
         self.configure(bg="#F4F6F9")
         self.parent = parent
-        self.entries = {}
+        self.weight_entries = {}
+        self.powder_entries = {}
 
         row = 0
         tk.Label(self, text="Сезон", bg="#F4F6F9", font=("Segoe UI", 9, "bold")).grid(row=row, column=0, pady=5)
         tk.Label(self, text="Вещь", bg="#F4F6F9", font=("Segoe UI", 9, "bold")).grid(row=row, column=1, pady=5)
         tk.Label(self, text="Вес (кг)", bg="#F4F6F9", font=("Segoe UI", 9, "bold")).grid(row=row, column=2, pady=5)
-        tk.Label(self, text="Порошок (кг)", bg="#F4F6F9", font=("Segoe UI", 9, "bold")).grid(row=row, column=3, pady=5)
+        tk.Label(self, text="Порошок (кг, авто 3%)", bg="#F4F6F9", font=("Segoe UI", 9, "bold")).grid(row=row, column=3, pady=5)
         row += 1
 
         for season, items in parent.settings.items():
@@ -572,28 +584,47 @@ class SettingsWindow(tk.Toplevel):
                 tk.Label(self, text=item_name, bg="#F4F6F9").grid(row=row, column=1, sticky="w", padx=5)
 
                 w_entry = tk.Entry(self, width=10, font=("Segoe UI", 9), relief="solid", bd=1)
-                w_entry.insert(0, str(values["weight"]))
+                w_entry.insert(0, f"{values['weight']:.4f}")
                 w_entry.grid(row=row, column=2, padx=5, pady=2)
 
-                p_entry = tk.Entry(self, width=10, font=("Segoe UI", 9), relief="solid", bd=1)
-                p_entry.insert(0, str(values["powder"]))
+                p_entry = tk.Entry(self, width=12, font=("Segoe UI", 9), relief="solid", bd=1)
+                p_entry.insert(0, f"{values['powder']:.6f}")
+                p_entry.config(state="readonly")
                 p_entry.grid(row=row, column=3, padx=5, pady=2)
 
-                self.entries[(season, item_name)] = (w_entry, p_entry)
+                self.weight_entries[(season, item_name)] = w_entry
+                self.powder_entries[(season, item_name)] = p_entry
+
+                w_entry.bind("<KeyRelease>", lambda e, s=season, n=item_name: self.update_powder(s, n))
+                w_entry.bind("<FocusOut>", lambda e, s=season, n=item_name: self.update_powder(s, n))
                 row += 1
 
         tk.Button(self, text="СОХРАНИТЬ", bg="#4CAF50", fg="white",
                   font=("Segoe UI", 10, "bold"), relief="flat", bd=0, height=2,
                   command=self.save, cursor="hand2").grid(row=row, column=0, columnspan=4, pady=20, sticky="ew", padx=20)
 
+    def update_powder(self, season, item_name):
+        w_entry = self.weight_entries[(season, item_name)]
+        p_entry = self.powder_entries[(season, item_name)]
+        try:
+            w = float(w_entry.get().replace(',', '.'))
+        except ValueError:
+            return
+        p = round(w * POWDER_RATIO, 6)
+        p_entry.config(state="normal")
+        p_entry.delete(0, tk.END)
+        p_entry.insert(0, f"{p:.6f}")
+        p_entry.config(state="readonly")
+
     def save(self):
-        for (season, item_name), (w_entry, p_entry) in self.entries.items():
+        for (season, item_name), w_entry in self.weight_entries.items():
             try:
-                self.parent.settings[season][item_name]["weight"] = float(w_entry.get())
-                self.parent.settings[season][item_name]["powder"] = float(p_entry.get())
+                w = float(w_entry.get().replace(',', '.'))
             except ValueError:
-                messagebox.showerror("Ошибка", "Введите корректные числа!")
+                messagebox.showerror("Ошибка", f"Некорректный вес для «{item_name}»!")
                 return
+            self.parent.settings[season][item_name]["weight"] = w
+            self.parent.settings[season][item_name]["powder"] = round(w * POWDER_RATIO, 6)
 
         save_settings(self.parent.settings)
         messagebox.showinfo("Успех", "Настройки сохранены!")
