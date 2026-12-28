@@ -6,14 +6,14 @@ POWDER_RATIO = 0.03
 
 DEFAULT_SETTINGS = {
     "Зима": {
-        "Костюм сп.": {"weight": 0.640, "powder": 0.0192},
+        "костюм сп.": {"weight": 0.640, "powder": 0.0192},
         "носки х/б.": {"weight": 0.090, "powder": 0.0027},
         "футболка сп.": {"weight": 0.200, "powder": 0.0060},
         "шорты": {"weight": 0.125, "powder": 0.00375},
         "форма ВКПО": {"weight": 1.280, "powder": 0.0384}
     },
     "Лето": {
-        "Костюм сп.": {"weight": 0.640, "powder": 0.0192},
+        "костюм сп.": {"weight": 0.640, "powder": 0.0192},
         "носки беж.": {"weight": 0.090, "powder": 0.0027},
         "футболка сп.": {"weight": 0.200, "powder": 0.0060},
         "шорты": {"weight": 0.125, "powder": 0.00375},
@@ -66,6 +66,7 @@ def save_settings(settings):
 
 
 def season_by_month(month):
-    if month in (10, 11, 12, 1, 2, 3, 4, 5):
-        return "Зима"
-    return "Лето"
+    # Май–октябрь (5–10) — лето, ноябрь–апрель (11, 12, 1, 2, 3, 4) — зима
+    if month in (5, 6, 7, 8, 9, 10):
+        return "Лето"
+    return "Зима"
