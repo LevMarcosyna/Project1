@@ -8,7 +8,6 @@ from docx import Document
 
 POWDER_RATIO = 0.03
 
-# --- Настройки по умолчанию ---
 DEFAULT_SETTINGS = {
     "Зима": {
         "Костюм сп.": {"weight": 0.640, "powder": 0.0192},
@@ -26,6 +25,11 @@ DEFAULT_SETTINGS = {
     }
 }
 SETTINGS_FILE = "settings.json"
+
+MONTHS_RU = [
+    "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+    "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"
+]
 
 
 def normalize_settings(settings):
@@ -48,13 +52,18 @@ def load_settings():
             return normalize_settings(data)
         except Exception:
             pass
-    return normalize_settings(DEFAULT_SETTINGS.copy())
+    return normalize_settings(json.loads(json.dumps(DEFAULT_SETTINGS)))
 
 
 def save_settings(settings):
     normalize_settings(settings)
     with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
         json.dump(settings, f, ensure_ascii=False, indent=4)
+
+
+def kg_g(kg):
+    g = int(round(kg * 1000))
+    return g // 1000, g % 1000
 
 
 class LaundryApp(tk.Tk):
@@ -66,6 +75,7 @@ class LaundryApp(tk.Tk):
 
         self.settings = load_settings()
         self.names = []
+        self.platoon_names = {1: [], 2: []}
         self.balanced_counts = None
 
         self.style = ttk.Style()
@@ -88,11 +98,15 @@ class LaundryApp(tk.Tk):
     def create_menu(self):
         menubar = tk.Menu(self)
         file_menu = tk.Menu(menubar, tearoff=0)
-        file_menu.add_command(label="Импорт ФИО", command=self.import_names)
+        file_menu.add_command(label="Импорт ФИО (общий список)", command=self.import_names)
+        file_menu.add_command(label="Импорт ФИО (1 взвод)", command=lambda: self.import_platoon(1))
+        file_menu.add_command(label="Импорт ФИО (2 взвод)", command=lambda: self.import_platoon(2))
+        file_menu.add_separator()
         file_menu.add_command(label="Настройки", command=self.open_settings)
         file_menu.add_separator()
         file_menu.add_command(label="Рапорт (TXT)", command=self.export_report)
         file_menu.add_command(label="Журнал (DOCX)", command=self.generate_and_export_journal)
+        file_menu.add_command(label="Создать рапорт и раздатку (DOCX)", command=self.create_report_and_razdatka)
         file_menu.add_separator()
         file_menu.add_command(label="Выход", command=self.quit)
         menubar.add_cascade(label="Файл", menu=file_menu)
@@ -180,10 +194,10 @@ class LaundryApp(tk.Tk):
         self.tree.heading("shorts", text=keys[3])
         self.tree.heading("form", text=keys[4])
 
-    def import_names(self):
+    def _read_names_file(self):
         filepath = filedialog.askopenfilename(filetypes=[("Text files", "*.txt")])
         if not filepath:
-            return
+            return None
 
         encodings = ['utf-8', 'windows-1251', 'cp866']
         content = None
@@ -197,16 +211,144 @@ class LaundryApp(tk.Tk):
 
         if content is None:
             messagebox.showerror("Ошибка", "Не удалось определить кодировку файла.")
-            return
+            return None
 
-        self.names = [line.strip() for line in content.splitlines() if line.strip()]
+        lines = [line.strip() for line in content.splitlines() if line.strip()]
+        cleaned = []
+        for line in lines:
+            if line[:1].isdigit():
+                parts = line.split('.', 1)
+                if len(parts) == 2 and parts[0].strip().isdigit():
+                    line = parts[1].strip()
+            cleaned.append(line)
+        return cleaned
+
+    def import_names(self):
+        names = self._read_names_file()
+        if names is None:
+            return
+        self.names = names
         self.tree.delete(*self.tree.get_children())
         for name in self.names:
             self.tree.insert("", "end", values=(name, 0, 0, 0, 0, 0, 0))
         messagebox.showinfo("Успех", f"Загружено {len(self.names)} человек.")
 
+    def import_platoon(self, num):
+        names = self._read_names_file()
+        if names is None:
+            return
+        self.platoon_names[num] = names
+        messagebox.showinfo("Успех", f"Взвод {num}: загружено {len(names)} человек.")
+
     def open_settings(self):
         SettingsWindow(self)
+
+    def _compute_report_counts(self, names, start_dt, end_dt, season, form_limit):
+        items = self.settings[season]
+        normalize_settings(self.settings)
+
+        total_people = len(names)
+        scale = total_people / 20.0
+        base_w = 100.0 * scale
+        target_items = int(297 * scale)
+
+        min_w = round(base_w - 0.01, 4)
+        max_w = round(base_w + 0.01, 4)
+        min_p = round(base_w * POWDER_RATIO - 0.0003, 5)
+        max_p = round(base_w * POWDER_RATIO + 0.0003, 5)
+
+        chosen_target_w = random.uniform(min_w, max_w)
+        chosen_target_p = round(chosen_target_w * POWDER_RATIO, 5)
+
+        saturdays = []
+        curr = start_dt
+        while curr <= end_dt:
+            if curr.weekday() == 5:
+                saturdays.append(curr)
+            curr += timedelta(days=1)
+
+        form_name = "форма ВКПО" if season == "Зима" else "форма беж."
+        form_count = min(len(saturdays) * 10, form_limit)
+        form_w = form_count * items[form_name]["weight"]
+        form_p = form_count * items[form_name]["powder"]
+
+        socks_name = "носки х/б." if season == "Зима" else "носки беж."
+        min_socks = max(1, int(115 * scale))
+        max_socks = max(min_socks, int(130 * scale))
+
+        costume_key = "Костюм сп."
+        tshirt_key = "футболка сп."
+        shorts_key = "шорты"
+
+        min_costume = 1
+        min_tshirt = 1
+        min_shorts = max(1, int(30 * scale))
+
+        best_valid = None
+        best_any = None
+
+        for socks_count in range(min_socks, max_socks + 1):
+            rem_items = target_items - socks_count - form_count
+            if rem_items < min_costume + min_tshirt + min_shorts:
+                continue
+
+            socks_w = socks_count * items[socks_name]["weight"]
+            socks_p = socks_count * items[socks_name]["powder"]
+
+            for x in range(min_costume, rem_items - min_tshirt - min_shorts + 1):
+                max_z = rem_items - x - min_tshirt
+                for z in range(min_shorts, max_z + 1):
+                    y = rem_items - x - z
+                    if y < min_tshirt:
+                        continue
+
+                    cand_w = round(
+                        socks_w + form_w +
+                        x * items[costume_key]["weight"] +
+                        y * items[tshirt_key]["weight"] +
+                        z * items[shorts_key]["weight"], 4
+                    )
+
+                    cand_p = round(
+                        socks_p + form_p +
+                        x * items[costume_key]["powder"] +
+                        y * items[tshirt_key]["powder"] +
+                        z * items[shorts_key]["powder"], 5
+                    )
+
+                    diff_any = abs(cand_w - base_w)
+                    if best_any is None or diff_any < best_any[0]:
+                        best_any = (diff_any, socks_count, x, y, z)
+
+                    if cand_w < min_w - 1e-6 or cand_w > max_w + 1e-6:
+                        continue
+                    if cand_p < min_p - 1e-6 or cand_p > max_p + 1e-6:
+                        continue
+
+                    diff = abs(cand_w - chosen_target_w) + abs(cand_p - chosen_target_p) * 50
+                    if best_valid is None or diff < best_valid[0]:
+                        best_valid = (diff, socks_count, x, y, z)
+
+        if best_valid is not None:
+            _, socks_count, x, y, z = best_valid
+        elif best_any is not None:
+            _, socks_count, x, y, z = best_any
+        else:
+            socks_count = min_socks
+            rem_items = target_items - socks_count - form_count
+            x = max(min_costume, rem_items // 3)
+            z = max(min_shorts, rem_items // 3)
+            y = max(min_tshirt, rem_items - x - z)
+
+        pool_others = [costume_key] * x + [tshirt_key] * y + [shorts_key] * z
+
+        counts = {k: 0 for k in items.keys()}
+        counts[socks_name] = socks_count
+        counts[form_name] = form_count
+        for item in pool_others:
+            counts[item] += 1
+
+        return counts
 
     def autobalance(self):
         if not self.names:
@@ -222,7 +364,6 @@ class LaundryApp(tk.Tk):
 
         season = self.season_var.get()
         items = self.settings[season]
-        # На всякий случай синхронизируем порошок
         normalize_settings(self.settings)
 
         small = len(self.names) < 20
@@ -243,7 +384,6 @@ class LaundryApp(tk.Tk):
         min_p = round(base_w * POWDER_RATIO - 0.0003, 5)
         max_p = round(base_w * POWDER_RATIO + 0.0003, 5)
 
-        # Непрерывная случайная цель в пределах допуска
         chosen_target_w = random.uniform(min_w, max_w)
         chosen_target_p = round(chosen_target_w * POWDER_RATIO, 5)
 
@@ -303,7 +443,6 @@ class LaundryApp(tk.Tk):
                         z * items[shorts_key]["powder"], 5
                     )
 
-                    # Лучший из любых (на случай, если идеал недостижим)
                     diff_any = abs(cand_w - base_w)
                     if best_any is None or diff_any < best_any[0]:
                         best_any = (diff_any, socks_count, x, y, z)
@@ -401,6 +540,29 @@ class LaundryApp(tk.Tk):
 
         return seq
 
+    def _randomize_sequence(self, seq, max_run=3, attempts=2000):
+        n = len(seq)
+        if n < 2:
+            return seq
+        for _ in range(attempts):
+            i, j = random.sample(range(n), 2)
+            if seq[i] == seq[j]:
+                continue
+            seq[i], seq[j] = seq[j], seq[i]
+            ok = True
+            run = 1
+            for k in range(1, n):
+                if seq[k] == seq[k - 1]:
+                    run += 1
+                    if run > max_run:
+                        ok = False
+                        break
+                else:
+                    run = 1
+            if not ok:
+                seq[i], seq[j] = seq[j], seq[i]
+        return seq
+
     def generate_schedule(self):
         if not self.balanced_counts:
             messagebox.showwarning("Внимание", "Сначала нажмите 'Автобаланс'!")
@@ -432,6 +594,7 @@ class LaundryApp(tk.Tk):
             if k != form_name and v > 0
         }
         others_seq = self._build_nonform_sequence(others_counts, max_run=3)
+        others_seq = self._randomize_sequence(others_seq, max_run=3)
         others_total = len(others_seq)
 
         others_per_day = [0] * days_count
@@ -476,7 +639,8 @@ class LaundryApp(tk.Tk):
 
             for item in day_items:
                 name = self.names[name_idx % len(self.names)]
-                self.schedule.append((date.strftime("%d.%m.%Y"), name, item))
+                display_item = "костюм сп." if item == "Костюм сп." else item
+                self.schedule.append((date.strftime("%d.%m.%Y"), name, display_item))
                 name_idx += 1
 
         return True
@@ -489,10 +653,8 @@ class LaundryApp(tk.Tk):
         season = self.season_var.get()
         items = self.settings[season]
         end_dt = datetime.strptime(self.end_date.get(), "%d.%m.%Y")
-        months_ru = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
-                     "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
-        month_name = months_ru[end_dt.month - 1]
-        filename = f"Рапорт {self.platoon_var.get()} взвод {month_name} {season}.txt"
+        month_name = MONTHS_RU[end_dt.month - 1].lower()
+        filename = f"Рапорт {self.platoon_var.get()} взвод {month_name.capitalize()} {season}.txt"
 
         filepath = filedialog.asksaveasfilename(
             defaultextension=".txt", initialfile=filename,
@@ -536,10 +698,8 @@ class LaundryApp(tk.Tk):
 
         season = self.season_var.get()
         end_dt = datetime.strptime(self.end_date.get(), "%d.%m.%Y")
-        months_ru = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
-                     "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
-        month_name = months_ru[end_dt.month - 1]
-        filename = f"Журнал {self.platoon_var.get()} взвод {month_name} {season}.docx"
+        month_name = MONTHS_RU[end_dt.month - 1].lower()
+        filename = f"Журнал {self.platoon_var.get()} взвод {month_name.capitalize()} {season}.docx"
 
         filepath = filedialog.asksaveasfilename(
             defaultextension=".docx", initialfile=filename,
@@ -550,6 +710,7 @@ class LaundryApp(tk.Tk):
 
         doc = Document()
         table = doc.add_table(rows=0, cols=3)
+        table.style = "Table Grid"
 
         for row_data in self.schedule:
             row_cells = table.add_row().cells
@@ -559,6 +720,250 @@ class LaundryApp(tk.Tk):
 
         doc.save(filepath)
         messagebox.showinfo("Успех", f"Журнал создан и сохранен:\n{filepath}")
+
+    def _season_by_month(self, month):
+        if month in (10, 11, 12, 1, 2, 3, 4, 5):
+            return "Зима"
+        return "Лето"
+
+    def _distribute_daily(self, total, days):
+        base = total // days
+        rem = total % days
+        arr = [base] * days
+        indices = list(range(days))
+        random.shuffle(indices)
+        for i in indices[:rem]:
+            arr[i] += 1
+        return arr
+
+    def create_report_and_razdatka(self):
+        p1 = self.platoon_names[1]
+        p2 = self.platoon_names[2]
+        if not p1 or not p2:
+            messagebox.showwarning("Внимание", "Сначала загрузите списки 1 и 2 взвода!")
+            return
+
+        try:
+            start_dt = datetime.strptime(self.start_date.get(), "%d.%m.%Y")
+            end_dt = datetime.strptime(self.end_date.get(), "%d.%m.%Y")
+        except ValueError:
+            messagebox.showerror("Ошибка", "Неверный формат даты.")
+            return
+
+        month_idx = end_dt.month
+        month_name = MONTHS_RU[month_idx - 1].lower()
+        year = end_dt.year
+        season = self._season_by_month(month_idx)
+        total_names = p1 + p2
+        total_people = len(total_names)
+
+        form_limit = 20 if total_people <= 20 else total_people
+        counts = self._compute_report_counts(total_names, start_dt, end_dt, season, form_limit)
+
+        folder = filedialog.askdirectory(title="Выберите папку для сохранения документов")
+        if not folder:
+            return
+
+        report_path = os.path.join(folder, f"Рапорт на порошок {month_name}.docx")
+        razd_path = os.path.join(folder, f"Р(С)В порошок {month_name}.docx")
+
+        self._build_report_docx(report_path, counts, season, start_dt, end_dt, month_name, month_idx, year, total_names)
+        self._build_razdatka_docx(razd_path, month_name, year, start_dt, end_dt, p1, p2, total_people)
+
+        messagebox.showinfo("Успех", f"Документы сохранены:\n{report_path}\n{razd_path}")
+
+    def _build_report_docx(self, filepath, counts, season, start_dt, end_dt, month_name, month_idx, year, total_names):
+        doc = Document()
+        items = self.settings[season]
+
+        total_w = round(sum(counts[k] * items[k]["weight"] for k in counts), 5)
+        total_p = round(sum(counts[k] * items[k]["powder"] for k in counts), 5)
+
+        kg_p, g_p = kg_g(total_p)
+        kg_w, g_w = kg_g(total_w)
+
+        prev_month = MONTHS_RU[(month_idx - 2) % 12].lower()
+        next_month = MONTHS_RU[month_idx % 12].lower()
+
+        doc.add_paragraph("Начальнику службы-начальнику отделения")
+        doc.add_paragraph("вещевого обеспечения Военного инновационного ")
+        doc.add_paragraph("технополиса «ЭРА»")
+        doc.add_paragraph("Рапорт")
+        doc.add_paragraph(
+            f"Настоящим докладываю, что 6 ротой (научной) на {month_name} месяц с вещевого склада "
+            f"Военного инновационного технополиса «ЭРА» получено {kg_p} килограмм {g_p} грамм порошка стирального."
+        )
+        doc.add_paragraph(f"Остаток за {prev_month} месяц – 0 килограмм 0 грамм порошка стирального.")
+        doc.add_paragraph(
+            f"Израсходованного за {month_name} месяц – {kg_p} килограмм {g_p} грамм порошка стирального."
+        )
+        doc.add_paragraph(f"Остаток на {next_month} месяц – 0 килограмм 0 грамм порошка стирального.")
+        doc.add_paragraph(
+            f"Выстирано белья за {month_name} месяц – {kg_w} килограмм {g_w} грамм."
+        )
+
+        table = doc.add_table(rows=1, cols=6)
+        table.style = "Table Grid"
+        hdr = table.rows[0].cells
+        hdr[0].text = "№ п/п"
+        hdr[1].text = "Наименование вещевого имущества"
+        hdr[2].text = "Ед. изм."
+        hdr[3].text = "Кол-во"
+        hdr[4].text = "Вес за ед., кг"
+        hdr[5].text = "Общий вес, кг"
+
+        form_key = "форма ВКПО" if season == "Зима" else "форма беж."
+        socks_key = "носки х/б." if season == "Зима" else "носки беж."
+        sport_key = "Костюм сп."
+        shorts_key = "шорты"
+        tshirt_key = "футболка сп."
+
+        form_name = "Костюм зимний, расцветки \"Цифра\" нового образца ВКПО" if season == "Зима" else "Костюм летний, расцветки \"Цифра\" нового образца ВКПО"
+        socks_name = "Носки зимние" if season == "Зима" else "Носки летние"
+
+        row_num = 1
+
+        def add_row(num, name, unit, count, weight):
+            row = table.add_row().cells
+            row[0].text = str(num) if num is not None else ""
+            row[1].text = name
+            row[2].text = unit
+            row[3].text = str(count)
+            row[4].text = f"{weight:.3f}"
+            row[5].text = f"{count * weight:.3f}"
+
+        if counts.get(form_key, 0) > 0:
+            cnt = counts[form_key]
+            w = items[form_key]["weight"]
+            add_row(row_num, form_name, "к-т", cnt, w)
+            add_row(None, "   – куртка", "шт.", cnt, 0.640)
+            add_row(None, "   – брюки", "шт.", cnt, max(0.0, w - 0.640))
+            row_num += 1
+
+        if counts.get(sport_key, 0) > 0:
+            cnt = counts[sport_key]
+            w = items[sport_key]["weight"]
+            add_row(row_num, "Костюм спортивный", "к-т", cnt, w)
+            add_row(None, "   – джемпер (куртка)", "шт.", cnt, 0.340)
+            add_row(None, "   – брюки", "шт.", cnt, max(0.0, w - 0.340))
+            row_num += 1
+
+        if counts.get(shorts_key, 0) > 0:
+            add_row(row_num, "Трусы (шорты) спортивные", "шт.", counts[shorts_key], items[shorts_key]["weight"])
+            row_num += 1
+
+        if counts.get(tshirt_key, 0) > 0:
+            add_row(row_num, "Футболка спортивная (синего/красного цвета)", "шт.", counts[tshirt_key], items[tshirt_key]["weight"])
+            row_num += 1
+
+        if counts.get(socks_key, 0) > 0:
+            add_row(row_num, socks_name, "пар", counts[socks_key], items[socks_key]["weight"])
+            row_num += 1
+
+        total_row = table.add_row().cells
+        total_row[1].text = "Итого:"
+        total_row[5].text = f"{total_w:.3f}"
+
+        doc.add_paragraph("")
+        doc.add_paragraph("Врио командира 6 роты (научной)")
+        doc.add_paragraph("Военного инновационного технополиса «ЭРА»")
+        doc.add_paragraph("старший лейтенант")
+        doc.add_paragraph("С. Головин")
+        doc.add_paragraph(f"«____»  {month_name}  {year}")
+
+        doc.save(filepath)
+
+    def _build_razdatka_docx(self, filepath, month_name, year, start_dt, end_dt, p1, p2, total_people):
+        doc = Document()
+
+        doc.add_paragraph("УТВЕРЖДАЮ")
+        doc.add_paragraph("Врио командира 6 роты (научной) ВИТ «ЭРА»")
+        doc.add_paragraph("старший лейтенант")
+        doc.add_paragraph("С. Головин")
+        doc.add_paragraph(f"«___» {month_name} {year} г.")
+        doc.add_paragraph("РАЗДАТОЧНАЯ ВЕДОМОСТЬ №")
+        doc.add_paragraph("МАТЕРИАЛЬНЫХ ЦЕННОСТЕЙ")
+        doc.add_paragraph(f"за   {month_name}    {year} г.")
+        doc.add_paragraph("Военный инновационный технополис «ЭРА»")
+        doc.add_paragraph("Структурное подразделение    6 рота (научная) ЭРА")
+        doc.add_paragraph("Материальное ответственное лицо    старший прапорщик Бочуров Д.А.")
+
+        table = doc.add_table(rows=2, cols=10)
+        table.style = "Table Grid"
+
+        for c in (0, 1, 2, 8, 9):
+            table.cell(0, c).merge(table.cell(1, c))
+        table.cell(0, 3).merge(table.cell(0, 7))
+
+        table.cell(0, 0).text = "№\nп/п"
+        table.cell(0, 1).text = "Получатель\n(Сдатчик)"
+        table.cell(0, 2).text = "Код получателя\n(сдатчика)"
+        table.cell(0, 3).text = "Стиральный порошок"
+        table.cell(0, 8).text = "Дата\nполучения\n(сдачи)"
+        table.cell(0, 9).text = "Расписка\nполучателя\n(сдатчика)"
+
+        table.cell(1, 3).text = "Наименование материальных ценностей"
+        table.cell(1, 4).text = "Код номенклатуры"
+        table.cell(1, 5).text = "Единица измерения"
+        table.cell(1, 6).text = "Количество, гр."
+        table.cell(1, 7).text = "Категория (сорт, плотность, партия)"
+
+        days = (end_dt - start_dt).days + 1
+        if days < 1:
+            days = 1
+
+        total_g = total_people * 150
+        g1 = total_g // 2
+        g2 = total_g - g1
+
+        arr1 = self._distribute_daily(g1, days)
+        arr2 = self._distribute_daily(g2, days)
+
+        recipient1 = p1[0] if p1 else "___"
+        recipient2 = p2[0] if p2 else "___"
+        if not recipient1.lower().startswith("ряд"):
+            recipient1 = "ряд. " + recipient1
+        if not recipient2.lower().startswith("ряд"):
+            recipient2 = "ряд. " + recipient2
+
+        num = 1
+        for i in range(days):
+            date = start_dt + timedelta(days=i)
+            date_str = date.strftime("%d.%m.%Y")
+
+            row = table.add_row().cells
+            row[0].text = str(num)
+            row[1].text = recipient1
+            row[5].text = "гр."
+            row[6].text = str(arr1[i])
+            row[8].text = date_str
+            num += 1
+
+            row = table.add_row().cells
+            row[0].text = str(num)
+            row[1].text = recipient2
+            row[5].text = "гр."
+            row[6].text = str(arr2[i])
+            row[8].text = date_str
+            num += 1
+
+        total_row = table.add_row().cells
+        total_row[0].text = "Итого"
+        total_row[6].text = str(total_g)
+
+        doc.add_paragraph("Цена за единицу")
+        doc.add_paragraph("Сумма")
+        doc.add_paragraph("Выдал: Старшина 6 роты (научной), старший прапорщик")
+        doc.add_paragraph("Д.Бочуров")
+        doc.add_paragraph("Правильность выдачи (приема) проверил:")
+        doc.add_paragraph("Врио начальника службы ресурсного обеспечения ВИТ «ЭРА», ")
+        doc.add_paragraph("лейтенант")
+        doc.add_paragraph("В.Н. Кондратов")
+        doc.add_paragraph(f"«___» {month_name} {year} г.")
+        doc.add_paragraph("Бухгалтер")
+        doc.add_paragraph(f"«___» {month_name} {year} г.")
+
+        doc.save(filepath)
 
 
 class SettingsWindow(tk.Toplevel):
