@@ -24,7 +24,7 @@ jobs:
           pip install pyinstaller python-docx
 
       - name: Build with PyInstaller
-        run: pyinstaller --noconsole --onefile --name "main" main.py
+        run: pyinstaller --noconsole --onefile --name "main" --paths . main.py
 
       - name: Upload EXE
         uses: actions/upload-artifact@v6
