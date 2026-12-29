@@ -1,7 +1,105 @@
+import os
+import re
+import copy
+import random
 from datetime import datetime, timedelta
 from docx import Document
-from config import MONTHS_RU
-from utils import kg_g, distribute_daily
+from docx.table import _Row
+from docx.shared import Pt
+from docx.oxml.ns import qn
+from docx.oxml import OxmlElement
+from config import MONTHS_RU, resource_path, POWDER_RATIO
+from utils import kg_g, distribute_daily, distribute_random
+
+MONTHS_GEN = {
+    1: "января", 2: "февраля", 3: "марта", 4: "апреля", 5: "мая", 6: "июня",
+    7: "июля", 8: "августа", 9: "сентября", 10: "октября", 11: "ноября", 12: "декабря"
+}
+
+
+def normalize(s):
+    return "".join(s.split())
+
+
+def set_run_font(run):
+    run.font.name = "Times New Roman"
+    run.font.size = Pt(12)
+    rPr = run._element.get_or_add_rPr()
+    rFonts = rPr.find(qn('w:rFonts'))
+    if rFonts is None:
+        rFonts = OxmlElement('w:rFonts')
+        rPr.append(rFonts)
+    rFonts.set(qn('w:ascii'), "Times New Roman")
+    rFonts.set(qn('w:hAnsi'), "Times New Roman")
+    rFonts.set(qn('w:cs'), "Times New Roman")
+
+
+def set_paragraph_text(paragraph, text):
+    if paragraph.runs:
+        run = paragraph.runs[0]
+        run.text = text
+        set_run_font(run)
+        for r in paragraph.runs[1:]:
+            r.text = ""
+    else:
+        run = paragraph.add_run(text)
+        set_run_font(run)
+
+
+def set_cell_text(cell, text):
+    paragraphs = cell.paragraphs
+    if not paragraphs:
+        cell.add_paragraph(text)
+        return
+    set_paragraph_text(paragraphs[0], text)
+    for p in paragraphs[1:]:
+        p._element.getparent().remove(p._element)
+
+
+def replace_in_paragraph(paragraph, mapping):
+    full = paragraph.text
+    if not full:
+        return
+    new = full
+    for k, v in mapping.items():
+        if k in new:
+            new = new.replace(k, v)
+    if new != full:
+        set_paragraph_text(paragraph, new)
+
+
+def replace_in_cell(cell, mapping):
+    full = cell.text
+    if not full:
+        return
+    norm = normalize(full)
+    new_norm = norm
+    replaced = False
+    for k, v in mapping.items():
+        nk = normalize(k)
+        if nk and nk in new_norm:
+            new_norm = new_norm.replace(nk, v)
+            replaced = True
+    if replaced:
+        set_cell_text(cell, new_norm)
+    else:
+        for p in cell.paragraphs:
+            replace_in_paragraph(p, mapping)
+
+
+def iter_paragraphs(doc):
+    for p in doc.paragraphs:
+        yield p
+    for table in doc.tables:
+        for row in table.rows:
+            for cell in row.cells:
+                for p in cell.paragraphs:
+                    yield p
+
+
+def fmt_weight(val):
+    s = f"{val:.3f}".rstrip('0').rstrip('.')
+    return s if s else "0"
 
 
 def export_txt_report(filepath, counts, settings, season, start_date_str, end_date_str):
@@ -49,200 +147,336 @@ def export_journal_docx(filepath, schedule):
 
 def build_report_docx(filepath, counts, settings, season, start_dt, end_dt,
                       month_name, month_idx, year, total_names):
-    doc = Document()
+    tpl = resource_path("template_report.docx")
+    doc = Document(tpl)
     items = settings[season]
 
+    total_people = len(total_names)
     total_w = round(sum(counts[k] * items[k]["weight"] for k in counts), 5)
-    total_p = round(sum(counts[k] * items[k]["powder"] for k in counts), 5)
+    total_p = round(total_people * 0.15, 6)
 
     kg_p, g_p = kg_g(total_p)
     kg_w, g_w = kg_g(total_w)
 
     prev_month = MONTHS_RU[(month_idx - 2) % 12].lower()
     next_month = MONTHS_RU[month_idx % 12].lower()
-
-    doc.add_paragraph("Начальнику службы-начальнику отделения")
-    doc.add_paragraph("вещевого обеспечения Военного инновационного ")
-    doc.add_paragraph("технополиса «ЭРА»")
-    doc.add_paragraph("Рапорт")
-    doc.add_paragraph(
-        f"Настоящим докладываю, что 6 ротой (научной) на {month_name} месяц с вещевого склада "
-        f"Военного инновационного технополиса «ЭРА» получено {kg_p} килограмм {g_p} грамм порошка стирального."
-    )
-    doc.add_paragraph(f"Остаток за {prev_month} месяц – 0 килограмм 0 грамм порошка стирального.")
-    doc.add_paragraph(
-        f"Израсходованного за {month_name} месяц – {kg_p} килограмм {g_p} грамм порошка стирального."
-    )
-    doc.add_paragraph(f"Остаток на {next_month} месяц – 0 килограмм 0 грамм порошка стирального.")
-    doc.add_paragraph(
-        f"Выстирано белья за {month_name} месяц – {kg_w} килограмм {g_w} грамм."
-    )
-
-    table = doc.add_table(rows=1, cols=6)
-    table.style = "Table Grid"
-    hdr = table.rows[0].cells
-    hdr[0].text = "№ п/п"
-    hdr[1].text = "Наименование вещевого имущества"
-    hdr[2].text = "Ед. изм."
-    hdr[3].text = "Кол-во"
-    hdr[4].text = "Вес за ед., кг"
-    hdr[5].text = "Общий вес, кг"
+    month_nom = month_name
+    month_gen = MONTHS_GEN[month_idx]
 
     form_key = "форма ВКПО" if season == "Зима" else "форма беж."
     socks_key = "носки х/б." if season == "Зима" else "носки беж."
-    sport_key = "Костюм сп."
-    shorts_key = "шорты"
-    tshirt_key = "футболка сп."
+
+    for p in doc.paragraphs:
+        text = p.text
+        if not text:
+            continue
+
+        mapping = {
+            "{{PREV_MONTH}}": prev_month,
+            "{{NEXT_MONTH}}": next_month,
+            "{{YEAR}}": str(year),
+            "{{POWDER_KG}}": str(kg_p),
+            "{{WEIGHT_KG}}": str(kg_w),
+        }
+
+        if "«____»" in text:
+            mapping["{{MONTH}}"] = month_gen
+        else:
+            mapping["{{MONTH}}"] = month_nom
+
+        if "Выстирано" in text:
+            mapping["{{POWDER_G}}"] = str(g_w)
+
+        if "получено" in text or "Израсходованного" in text:
+            mapping["0 грамм"] = f"{g_p} грамм"
+
+        new = text
+        for k, v in mapping.items():
+            new = new.replace(k, v)
+
+        new = new.replace("{MONTH}}", month_nom)
+
+        if new != text:
+            set_paragraph_text(p, new)
+
+    if doc.tables:
+        table = doc.tables[0]
+        current_key = None
+        for row in table.rows:
+            cells = row.cells
+            if len(cells) < 2:
+                continue
+            nt = cells[1].text.lower()
+
+            if "вкпо" in nt:
+                current_key = form_key
+            elif "костюм спортивный" in nt:
+                current_key = "костюм сп."
+            elif "трусы" in nt or "шорты" in nt:
+                current_key = "шорты"
+            elif "футболка" in nt:
+                current_key = "футболка сп."
+            elif "носки" in nt:
+                current_key = socks_key
+
+            if "итого" in nt:
+                for cell in cells:
+                    replace_in_cell(cell, {
+                        "{{WEIGHT_KG}}": str(kg_w),
+                        "{{POWDER_G}}": f"{g_w:03d}",
+                    })
+                continue
+
+            if current_key:
+                count = counts.get(current_key, 0)
+                weight = items[current_key]["weight"]
+                total = count * weight
+                mapping = {
+                    "{{ROW_COUNT}}": str(count),
+                    "{{ROW_TOTAL_WEIGHT}}": fmt_weight(total),
+                }
+                for cell in cells:
+                    replace_in_cell(cell, mapping)
 
     if season == "Зима":
-        form_name = "Костюм зимний, расцветки \"Цифра\" нового образца ВКПО"
-        socks_name = "Носки зимние"
+        replacements = [("летний", "зимний"), ("летние", "зимние")]
     else:
-        form_name = "Костюм летний, расцветки \"Цифра\" нового образца ВКПО"
-        socks_name = "Носки летние"
+        replacements = [("зимний", "летний"), ("зимние", "летние")]
 
-    row_num = 1
-
-    def add_row(num, name, unit, count, weight):
-        row = table.add_row().cells
-        row[0].text = str(num) if num is not None else ""
-        row[1].text = name
-        row[2].text = unit
-        row[3].text = str(count)
-        row[4].text = f"{weight:.3f}"
-        row[5].text = f"{count * weight:.3f}"
-
-    if counts.get(form_key, 0) > 0:
-        cnt = counts[form_key]
-        w = items[form_key]["weight"]
-        add_row(row_num, form_name, "к-т", cnt, w)
-        add_row(None, "   – куртка", "шт.", cnt, 0.640)
-        add_row(None, "   – брюки", "шт.", cnt, max(0.0, w - 0.640))
-        row_num += 1
-
-    if counts.get(sport_key, 0) > 0:
-        cnt = counts[sport_key]
-        w = items[sport_key]["weight"]
-        add_row(row_num, "Костюм спортивный", "к-т", cnt, w)
-        add_row(None, "   – джемпер (куртка)", "шт.", cnt, 0.340)
-        add_row(None, "   – брюки", "шт.", cnt, max(0.0, w - 0.340))
-        row_num += 1
-
-    if counts.get(shorts_key, 0) > 0:
-        add_row(row_num, "Трусы (шорты) спортивные", "шт.", counts[shorts_key], items[shorts_key]["weight"])
-        row_num += 1
-
-    if counts.get(tshirt_key, 0) > 0:
-        add_row(row_num, "Футболка спортивная (синего/красного цвета)", "шт.",
-                counts[tshirt_key], items[tshirt_key]["weight"])
-        row_num += 1
-
-    if counts.get(socks_key, 0) > 0:
-        add_row(row_num, socks_name, "пар", counts[socks_key], items[socks_key]["weight"])
-        row_num += 1
-
-    total_row = table.add_row().cells
-    total_row[1].text = "Итого:"
-    total_row[5].text = f"{total_w:.3f}"
-
-    doc.add_paragraph("")
-    doc.add_paragraph("Врио командира 6 роты (научной)")
-    doc.add_paragraph("Военного инновационного технополиса «ЭРА»")
-    doc.add_paragraph("старший лейтенант")
-    doc.add_paragraph("С. Головин")
-    doc.add_paragraph(f"«____»  {month_name}  {year}")
+    for p in iter_paragraphs(doc):
+        for old, new in replacements:
+            for r in p.runs:
+                if old in r.text:
+                    r.text = r.text.replace(old, new)
+                    set_run_font(r)
 
     doc.save(filepath)
 
 
-def build_razdatka_docx(filepath, month_name, year, start_dt, end_dt, p1, p2, total_people):
-    doc = Document()
+def _fill_razdatka_row(row, num, qty, date_str):
+    mapping = {
+        "{{ROW_NUM}}": str(num),
+        "{{ROW_QTY}}": str(qty),
+        "{{ROW_DATE}}": date_str,
+    }
+    for cell in row.cells:
+        replace_in_cell(cell, mapping)
 
-    doc.add_paragraph("УТВЕРЖДАЮ")
-    doc.add_paragraph("Врио командира 6 роты (научной) ВИТ «ЭРА»")
-    doc.add_paragraph("старший лейтенант")
-    doc.add_paragraph("С. Головин")
-    doc.add_paragraph(f"«___» {month_name} {year} г.")
-    doc.add_paragraph("РАЗДАТОЧНАЯ ВЕДОМОСТЬ №")
-    doc.add_paragraph("МАТЕРИАЛЬНЫХ ЦЕННОСТЕЙ")
-    doc.add_paragraph(f"за   {month_name}    {year} г.")
-    doc.add_paragraph("Военный инновационный технополис «ЭРА»")
-    doc.add_paragraph("Структурное подразделение    6 рота (научная) ЭРА")
-    doc.add_paragraph("Материальное ответственное лицо    старший прапорщик Бочуров Д.А.")
 
-    table = doc.add_table(rows=2, cols=10)
-    table.style = "Table Grid"
+def random_partition(total, n):
+    if n <= 0:
+        return []
+    if total <= 0:
+        return [0] * n
+    if total < n:
+        arr = [0] * n
+        for i in range(total):
+            arr[i] = 1
+        random.shuffle(arr)
+        return arr
 
-    for c in (0, 1, 2, 8, 9):
-        table.cell(0, c).merge(table.cell(1, c))
-    table.cell(0, 3).merge(table.cell(0, 7))
+    arr = [1] * n
+    rem = total - n
+    if rem > 0:
+        weights = [random.random() + 0.05 for _ in range(n)]
+        s = sum(weights)
+        additions = [int(rem * w / s) for w in weights]
+        arr = [a + b for a, b in zip(arr, additions)]
+        leftover = total - sum(arr)
+        idxs = list(range(n))
+        random.shuffle(idxs)
+        for i in range(leftover):
+            arr[idxs[i % n]] += 1
+    return arr
 
-    table.cell(0, 0).text = "№\nп/п"
-    table.cell(0, 1).text = "Получатель\n(Сдатчик)"
-    table.cell(0, 2).text = "Код получателя\n(сдатчика)"
-    table.cell(0, 3).text = "Стиральный порошок"
-    table.cell(0, 8).text = "Дата\nполучения\n(сдачи)"
-    table.cell(0, 9).text = "Расписка\nполучателя\n(сдатчика)"
 
-    table.cell(1, 3).text = "Наименование материальных ценностей"
-    table.cell(1, 4).text = "Код номенклатуры"
-    table.cell(1, 5).text = "Единица измерения"
-    table.cell(1, 6).text = "Количество, гр."
-    table.cell(1, 7).text = "Категория (сорт, плотность, партия)"
+def build_razdatka_docx(filepath, month_name, year, start_dt, end_dt, p1, p2, total_people, counts, season, settings):
+    tpl = resource_path("template_razdatka.docx")
+    if not os.path.exists(tpl):
+        raise FileNotFoundError(f"Шаблон раздатки не найден: {tpl}")
 
-    days = (end_dt - start_dt).days + 1
-    if days < 1:
-        days = 1
+    doc = Document(tpl)
+
+    month_idx = MONTHS_RU.index(month_name.capitalize()) + 1
+    month_gen = MONTHS_GEN[month_idx]
+    month_nom = month_name
+
+    for p in doc.paragraphs:
+        text = p.text
+        if not text:
+            continue
+
+        new = text
+        new = new.replace("{{MONTH}}", month_gen)
+        new = new.replace("{{YEAR}}", str(year))
+        new = re.sub(r"за\s+\w+\s+\d{4}\s+г\.", f"за {month_nom} {year} г.", new)
+
+        if new != text:
+            set_paragraph_text(p, new)
+
+    table = None
+    for t in doc.tables:
+        found = False
+        for row in t.rows:
+            for cell in row.cells:
+                if "ROW_NUM" in normalize(cell.text):
+                    found = True
+                    break
+            if found:
+                break
+        if found:
+            table = t
+            break
+
+    if table is None:
+        doc.save(filepath)
+        return
+
+    template_rows = []
+    tpl1 = None
+    tpl2 = None
+    for row in table.rows:
+        norm_all = "".join(normalize(c.text) for c in row.cells)
+        if "ROW_NUM" in norm_all or "ROW_QTY" in norm_all:
+            template_rows.append(row)
+            if tpl1 is None and "Кириллов" in norm_all:
+                tpl1 = row
+            if tpl2 is None and "Маркосьян" in norm_all:
+                tpl2 = row
+
+    if not template_rows:
+        doc.save(filepath)
+        return
+
+    if tpl1 is None:
+        tpl1 = template_rows[0]
+    if tpl2 is None:
+        tpl2 = template_rows[1] if len(template_rows) > 1 else tpl1
+
+    tpl1_tr = copy.deepcopy(tpl1._tr)
+    tpl2_tr = copy.deepcopy(tpl2._tr)
+
+    for row in template_rows:
+        row._tr.getparent().remove(row._tr)
+
+    total_row = None
+    for row in table.rows:
+        norm_all = "".join(normalize(c.text) for c in row.cells)
+        if "TOTAL_GRAMS" in norm_all:
+            total_row = row
+            break
+        found_itogo = False
+        for c in row.cells:
+            if "итого" in c.text.lower():
+                found_itogo = True
+                break
+        if found_itogo:
+            total_row = row
+            break
+
+    tr_list = list(table._tbl.tr_lst)
+    if total_row is not None:
+        total_tr = total_row._tr
+        anchor_tr = None
+        for tr in tr_list:
+            if tr is total_tr:
+                break
+            anchor_tr = tr
+    else:
+        anchor_tr = tr_list[-1] if tr_list else None
+
+    all_dates = []
+    curr = start_dt
+    while curr <= end_dt:
+        all_dates.append(curr)
+        curr += timedelta(days=1)
+
+    saturdays = [d for d in all_dates if d.weekday() == 5]
+    sundays = [d for d in all_dates if d.weekday() == 6]
+
+    selected = []
+    selected.extend(saturdays[:2])
+    selected.extend(sundays[:2])
+
+    if len(selected) < 4:
+        for d in all_dates:
+            if d.weekday() in (5, 6) and d not in selected:
+                selected.append(d)
+                if len(selected) >= 4:
+                    break
+
+    selected = sorted(selected[:4])
+
+    form_name = "форма ВКПО" if season == "Зима" else "форма беж."
+    form_count = counts.get(form_name, 0)
+    form_weight = settings[season][form_name]["weight"]
+    form_grams_per_set = form_weight * POWDER_RATIO * 1000.0
 
     total_g = total_people * 150
-    g1 = total_g // 2
-    g2 = total_g - g1
+    event_map = {}
 
-    arr1 = distribute_daily(g1, days)
-    arr2 = distribute_daily(g2, days)
+    if selected and form_count > 0:
+        base_sets = form_count // len(selected)
+        rem_sets = form_count % len(selected)
+        for idx, d in enumerate(selected):
+            sets = base_sets + (1 if idx < rem_sets else 0)
+            grams = int(round(sets * form_grams_per_set))
+            platoon = 2 if d.weekday() == 5 else 1
+            event_map[d] = (platoon, grams)
 
-    recipient1 = p1[0] if p1 else "___"
-    recipient2 = p2[0] if p2 else "___"
-    if not recipient1.lower().startswith("ряд"):
-        recipient1 = "ряд. " + recipient1
-    if not recipient2.lower().startswith("ряд"):
-        recipient2 = "ряд. " + recipient2
+    form_total_g = sum(g for _, g in event_map.values())
+    remaining_g = total_g - form_total_g
+
+    cells_count = 2 * len(all_dates)
+    if remaining_g < cells_count:
+        remaining_g = cells_count
+        total_g = form_total_g + remaining_g
+
+    partition = random_partition(remaining_g, cells_count)
 
     num = 1
-    for i in range(days):
-        date = start_dt + timedelta(days=i)
+    for i, date in enumerate(all_dates):
         date_str = date.strftime("%d.%m.%Y")
 
-        row = table.add_row().cells
-        row[0].text = str(num)
-        row[1].text = recipient1
-        row[5].text = "гр."
-        row[6].text = str(arr1[i])
-        row[8].text = date_str
+        qty1 = partition[2 * i]
+        qty2 = partition[2 * i + 1]
+
+        if date in event_map:
+            platoon, grams = event_map[date]
+            if platoon == 1:
+                qty1 += grams
+            else:
+                qty2 += grams
+
+        new_tr1 = copy.deepcopy(tpl1_tr)
+        if anchor_tr is not None:
+            anchor_tr.addnext(new_tr1)
+        else:
+            table._tbl.append(new_tr1)
+        anchor_tr = new_tr1
+        row1 = _Row(new_tr1, table)
+        _fill_razdatka_row(row1, num, qty1, date_str)
         num += 1
 
-        row = table.add_row().cells
-        row[0].text = str(num)
-        row[1].text = recipient2
-        row[5].text = "гр."
-        row[6].text = str(arr2[i])
-        row[8].text = date_str
+        new_tr2 = copy.deepcopy(tpl2_tr)
+        anchor_tr.addnext(new_tr2)
+        anchor_tr = new_tr2
+        row2 = _Row(new_tr2, table)
+        _fill_razdatka_row(row2, num, qty2, date_str)
         num += 1
 
-    total_row = table.add_row().cells
-    total_row[0].text = "Итого"
-    total_row[6].text = str(total_g)
+    if total_row is not None:
+        for cell in total_row.cells:
+            replace_in_cell(cell, {"{{TOTAL_GRAMS}}": str(total_g)})
 
-    doc.add_paragraph("Цена за единицу")
-    doc.add_paragraph("Сумма")
-    doc.add_paragraph("Выдал: Старшина 6 роты (научной), старший прапорщик")
-    doc.add_paragraph("Д.Бочуров")
-    doc.add_paragraph("Правильность выдачи (приема) проверил:")
-    doc.add_paragraph("Врио начальника службы ресурсного обеспечения ВИТ «ЭРА», ")
-    doc.add_paragraph("лейтенант")
-    doc.add_paragraph("В.Н. Кондратов")
-    doc.add_paragraph(f"«___» {month_name} {year} г.")
-    doc.add_paragraph("Бухгалтер")
-    doc.add_paragraph(f"«___» {month_name} {year} г.")
+    for row in table.rows:
+        for cell in row.cells:
+            if "{{" in cell.text:
+                replace_in_cell(cell, {
+                    "{{ROW_NUM}}": "",
+                    "{{ROW_QTY}}": "",
+                    "{{ROW_DATE}}": "",
+                    "{{TOTAL_GRAMS}}": "",
+                })
 
     doc.save(filepath)
