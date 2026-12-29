@@ -7,16 +7,9 @@ def compute_counts(settings, names_count, start_dt, end_dt, season, form_limit):
     items = settings[season]
     normalize_settings(settings)
 
-    small = names_count < 20
     scale = names_count / 20.0
-    eff_scale = 0.5 if small else scale
-
-    if small:
-        base_w = 50.0
-        target_items = 148
-    else:
-        base_w = 100.0 * scale
-        target_items = int(297 * scale)
+    base_w = 100.0 * scale
+    target_items = int(round(297 * scale))
 
     min_w = round(base_w - 0.01, 4)
     max_w = round(base_w + 0.01, 4)
@@ -39,16 +32,16 @@ def compute_counts(settings, names_count, start_dt, end_dt, season, form_limit):
     form_p = form_count * items[form_name]["powder"]
 
     socks_name = "носки х/б." if season == "Зима" else "носки беж."
-    min_socks = max(1, int(115 * eff_scale))
-    max_socks = max(min_socks, int(130 * eff_scale))
+    min_socks = max(1, int(115 * scale))
+    max_socks = max(min_socks, int(130 * scale))
 
-    costume_key = "Костюм сп."
+    costume_key = "костюм сп."
     tshirt_key = "футболка сп."
     shorts_key = "шорты"
 
     min_costume = 1
     min_tshirt = 1
-    min_shorts = max(1, int(30 * eff_scale))
+    min_shorts = max(1, int(30 * scale))
 
     best_valid = None
     best_any = None
