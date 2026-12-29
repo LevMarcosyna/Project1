@@ -120,8 +120,15 @@ class LaundryApp(tk.Tk):
 
         tk.Label(control_frame, text="Сезон:", bg="#F4F6F9", font=("Segoe UI", 9)).grid(row=0, column=7, padx=(20, 5), sticky="e")
         self.season_var = tk.StringVar(value="Лето")
-        tk.Radiobutton(control_frame, text="Лето", variable=self.season_var, value="Лето", command=self.update_headers, bg="#F4F6F9").grid(row=0, column=8)
-        tk.Radiobutton(control_frame, text="Зима", variable=self.season_var, value="Зима", command=self.update_headers, bg="#F4F6F9").grid(row=0, column=9)
+        self.rb_summer = tk.Radiobutton(control_frame, text="Лето", variable=self.season_var, value="Лето", command=self.update_headers, bg="#F4F6F9")
+        self.rb_summer.grid(row=0, column=8)
+        self.rb_winter = tk.Radiobutton(control_frame, text="Зима", variable=self.season_var, value="Зима", command=self.update_headers, bg="#F4F6F9")
+        self.rb_winter.grid(row=0, column=9)
+
+        self.start_date.bind("<FocusOut>", self.update_season_from_date)
+        self.end_date.bind("<FocusOut>", self.update_season_from_date)
+        self.start_date.bind("<KeyRelease>", self.update_season_from_date)
+        self.end_date.bind("<KeyRelease>", self.update_season_from_date)
 
         btn_frame = tk.Frame(self, bg="#F4F6F9")
         btn_frame.pack(fill="x", padx=20, pady=(10, 20))
@@ -131,6 +138,21 @@ class LaundryApp(tk.Tk):
         tk.Button(btn_frame, text="АВТОБАЛАНС", bg="#4CAF50", fg="white", activebackground="#45a049", command=self.autobalance, **btn_style).pack(side="left", expand=True, fill="x", padx=5)
         tk.Button(btn_frame, text="СОЗДАТЬ ЖУРНАЛ (DOCX)", bg="#2196F3", fg="white", activebackground="#1e88e5", command=self.generate_and_export_journal, **btn_style).pack(side="left", expand=True, fill="x", padx=5)
 
+        self.update_season_from_date()
+
+    def update_season_from_date(self, event=None):
+        try:
+            end_dt = datetime.strptime(self.end_date.get(), "%d.%m.%Y")
+        except ValueError:
+            return
+        correct = season_by_month(end_dt.month)
+        self.season_var.set(correct)
+        if correct == "Зима":
+            self.rb_summer.config(state="disabled")
+            self.rb_winter.config(state="normal")
+        else:
+            self.rb_winter.config(state="disabled")
+            self.rb_summer.config(state="normal")
         self.update_headers()
 
     def update_headers(self):
@@ -185,7 +207,7 @@ class LaundryApp(tk.Tk):
         season = self.season_var.get()
         items = self.settings[season]
         n = len(self.names)
-        form_limit = 20 if n < 20 else 40
+        form_limit = 20 if n <= 20 else 40
 
         counts = compute_counts(self.settings, n, start_dt, end_dt, season, form_limit)
         self.balanced_counts = counts
@@ -294,7 +316,7 @@ class LaundryApp(tk.Tk):
         total_names = p1 + p2
         total_people = len(total_names)
 
-        form_limit = 20 if total_people < 20 else 40
+        form_limit = 20 if total_people <= 20 else 40
         counts = compute_counts(self.settings, total_people, start_dt, end_dt, season, form_limit)
 
         folder = filedialog.askdirectory(title="Выберите папку для сохранения документов")
@@ -304,9 +326,19 @@ class LaundryApp(tk.Tk):
         report_path = os.path.join(folder, f"Рапорт на порошок {month_name}.docx")
         razd_path = os.path.join(folder, f"Р(С)В порошок {month_name}.docx")
 
-        build_report_docx(report_path, counts, self.settings, season, start_dt, end_dt,
-                          month_name, month_idx, year, total_names)
-        build_razdatka_docx(razd_path, month_name, year, start_dt, end_dt, p1, p2, total_people)
+        import traceback
+        try:
+            build_report_docx(report_path, counts, self.settings, season, start_dt, end_dt,
+                              month_name, month_idx, year, total_names)
+        except Exception as e:
+            messagebox.showerror("Ошибка (рапорт)", f"{e}\n\n{traceback.format_exc()}")
+            return
+
+        try:
+            build_razdatka_docx(razd_path, month_name, year, start_dt, end_dt, p1, p2, total_people, counts, season, self.settings)
+        except Exception as e:
+            messagebox.showerror("Ошибка (раздатка)", f"{e}\n\n{traceback.format_exc()}")
+            return
 
         messagebox.showinfo("Успех", f"Документы сохранены:\n{report_path}\n{razd_path}")
 
