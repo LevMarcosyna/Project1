@@ -36,15 +36,27 @@ def get_app_dir():
 SETTINGS_FILE = os.path.join(get_app_dir(), "settings.json")
 
 
+def resource_path(name):
+    if hasattr(sys, "_MEIPASS"):
+        return os.path.join(sys._MEIPASS, name)
+    return os.path.join(get_app_dir(), name)
+
+
 def normalize_settings(settings):
-    for season, items in settings.items():
-        for item_name, values in items.items():
+    for season in list(settings.keys()):
+        items = settings[season]
+        new_items = {}
+        for k, v in items.items():
+            # миграция старого ключа "Костюм сп." -> "костюм сп."
+            if k == "Костюм сп." and "костюм сп." in items:
+                continue
+            new_k = "костюм сп." if k == "Костюм сп." else k
             try:
-                w = float(values.get("weight", 0))
+                w = float(v.get("weight", 0))
             except Exception:
                 w = 0.0
-            values["weight"] = w
-            values["powder"] = round(w * POWDER_RATIO, 6)
+            new_items[new_k] = {"weight": w, "powder": round(w * POWDER_RATIO, 6)}
+        settings[season] = new_items
     return settings
 
 
@@ -66,7 +78,6 @@ def save_settings(settings):
 
 
 def season_by_month(month):
-    # Май–октябрь (5–10) — лето, ноябрь–апрель (11, 12, 1, 2, 3, 4) — зима
     if month in (5, 6, 7, 8, 9, 10):
         return "Лето"
     return "Зима"
