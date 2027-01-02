@@ -358,7 +358,10 @@ def build_razdatka_docx(filepath, month_name, year, start_dt, end_dt, p1, p2, to
         if not text:
             continue
         replace_month_year_runs(p, month_nom, year)
-        _replace_cross_run(p, "{{MONTH}}", month_gen)
+        if "«___»" in text or "«____»" in text:
+            _replace_cross_run(p, "{{MONTH}}", month_gen)
+        else:
+            _replace_cross_run(p, "{{MONTH}}", month_nom)
         _replace_cross_run(p, "{{YEAR}}", str(year))
 
     table = None
