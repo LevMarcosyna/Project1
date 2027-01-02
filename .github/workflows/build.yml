@@ -21,26 +21,10 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pyinstaller python-docx pillow
-
-      - name: Check GIF
-        id: gif
-        shell: pwsh
-        run: |
-          if (Test-Path "washing.gif") {
-            echo "exists=true" >> $env:GITHUB_OUTPUT
-          } else {
-            echo "exists=false" >> $env:GITHUB_OUTPUT
-          }
+          pip install pyinstaller python-docx
 
       - name: Build with PyInstaller
-        shell: pwsh
-        run: |
-          if ("${{ steps.gif.outputs.exists }}" -eq "true") {
-            pyinstaller --noconsole --onefile --name "PoroshokPRO" --paths . --add-data "template_report.docx;." --add-data "template_razdatka.docx;." --add-data "washing.gif;." main.py
-          } else {
-            pyinstaller --noconsole --onefile --name "PoroshokPRO" --paths . --add-data "template_report.docx;." --add-data "template_razdatka.docx;." main.py
-          }
+        run: pyinstaller --noconsole --onefile --name "PoroshokPRO" --paths . --add-data "template_report.docx;." --add-data "template_razdatka.docx;." main.py
 
       - name: Upload EXE
         uses: actions/upload-artifact@v6
