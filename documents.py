@@ -9,12 +9,32 @@ from docx.shared import Pt
 from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
 from config import MONTHS_RU, resource_path, POWDER_RATIO
-from utils import kg_g, distribute_daily, distribute_random
+from utils import kg_g, distribute_daily
 
 MONTHS_GEN = {
     1: "января", 2: "февраля", 3: "марта", 4: "апреля", 5: "мая", 6: "июня",
     7: "июля", 8: "августа", 9: "сентября", 10: "октября", 11: "ноября", 12: "декабря"
 }
+
+MONTH_WORDS = [
+    "январь", "февраль", "март", "апрель", "май", "июнь",
+    "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь",
+    "января", "февраля", "марта", "апреля", "мая", "июня",
+    "июля", "августа", "сентября", "октября", "ноября", "декабря",
+]
+
+
+def replace_month_year_runs(p, month_nom, year):
+    for r in p.runs:
+        t = r.text
+        if not t:
+            continue
+        nt = t
+        for m in MONTH_WORDS:
+            nt = re.sub(r'(?<![А-Яа-яЁё])' + m + r'(?![А-Яа-яЁё])', month_nom, nt)
+        nt = re.sub(r'\b20\d{2}\b', str(year), nt)
+        if nt != t:
+            r.text = nt
 
 
 def normalize(s):
@@ -87,6 +107,38 @@ def replace_in_cell(cell, mapping):
             replace_in_paragraph(p, mapping)
 
 
+def _replace_cross_run(p, token, replacement):
+    if not p.runs:
+        return
+    full = "".join(r.text for r in p.runs)
+    while token in full:
+        idx = full.index(token)
+        end_idx = idx + len(token)
+        pos = 0
+        first_run_idx = None
+        for i, r in enumerate(p.runs):
+            if pos <= idx < pos + len(r.text):
+                first_run_idx = i
+                break
+            pos += len(r.text)
+        if first_run_idx is None:
+            break
+        pos = 0
+        for i, r in enumerate(p.runs):
+            r_start = pos
+            r_end = pos + len(r.text)
+            pos = r_end
+            if r_end <= idx or r_start >= end_idx:
+                continue
+            a = max(0, idx - r_start)
+            b = min(len(r.text), end_idx - r_start)
+            if i == first_run_idx:
+                r.text = r.text[:a] + replacement + r.text[b:]
+            else:
+                r.text = r.text[:a] + r.text[b:]
+        full = "".join(r.text for r in p.runs)
+
+
 def iter_paragraphs(doc):
     for p in doc.paragraphs:
         yield p
@@ -100,6 +152,33 @@ def iter_paragraphs(doc):
 def fmt_weight(val):
     s = f"{val:.3f}".rstrip('0').rstrip('.')
     return s if s else "0"
+
+
+def random_partition(total, n):
+    if n <= 0:
+        return []
+    if total <= 0:
+        return [0] * n
+    if total < n:
+        arr = [0] * n
+        for i in range(total):
+            arr[i] = 1
+        random.shuffle(arr)
+        return arr
+
+    arr = [1] * n
+    rem = total - n
+    if rem > 0:
+        weights = [random.random() + 0.05 for _ in range(n)]
+        s = sum(weights)
+        additions = [int(rem * w / s) for w in weights]
+        arr = [a + b for a, b in zip(arr, additions)]
+        leftover = total - sum(arr)
+        idxs = list(range(n))
+        random.shuffle(idxs)
+        for i in range(leftover):
+            arr[idxs[i % n]] += 1
+    return arr
 
 
 def export_txt_report(filepath, counts, settings, season, start_date_str, end_date_str):
@@ -263,33 +342,6 @@ def _fill_razdatka_row(row, num, qty, date_str):
         replace_in_cell(cell, mapping)
 
 
-def random_partition(total, n):
-    if n <= 0:
-        return []
-    if total <= 0:
-        return [0] * n
-    if total < n:
-        arr = [0] * n
-        for i in range(total):
-            arr[i] = 1
-        random.shuffle(arr)
-        return arr
-
-    arr = [1] * n
-    rem = total - n
-    if rem > 0:
-        weights = [random.random() + 0.05 for _ in range(n)]
-        s = sum(weights)
-        additions = [int(rem * w / s) for w in weights]
-        arr = [a + b for a, b in zip(arr, additions)]
-        leftover = total - sum(arr)
-        idxs = list(range(n))
-        random.shuffle(idxs)
-        for i in range(leftover):
-            arr[idxs[i % n]] += 1
-    return arr
-
-
 def build_razdatka_docx(filepath, month_name, year, start_dt, end_dt, p1, p2, total_people, counts, season, settings):
     tpl = resource_path("template_razdatka.docx")
     if not os.path.exists(tpl):
@@ -305,14 +357,9 @@ def build_razdatka_docx(filepath, month_name, year, start_dt, end_dt, p1, p2, to
         text = p.text
         if not text:
             continue
-
-        new = text
-        new = new.replace("{{MONTH}}", month_gen)
-        new = new.replace("{{YEAR}}", str(year))
-        new = re.sub(r"за\s+\w+\s+\d{4}\s+г\.", f"за {month_nom} {year} г.", new)
-
-        if new != text:
-            set_paragraph_text(p, new)
+        replace_month_year_runs(p, month_nom, year)
+        _replace_cross_run(p, "{{MONTH}}", month_gen)
+        _replace_cross_run(p, "{{YEAR}}", str(year))
 
     table = None
     for t in doc.tables:
@@ -395,17 +442,17 @@ def build_razdatka_docx(filepath, month_name, year, start_dt, end_dt, p1, p2, to
     sundays = [d for d in all_dates if d.weekday() == 6]
 
     selected = []
-    selected.extend(saturdays[:2])
-    selected.extend(sundays[:2])
+    selected.extend(saturdays[:4])
+    selected.extend(sundays[:4])
 
-    if len(selected) < 4:
+    if len(selected) < 8:
         for d in all_dates:
             if d.weekday() in (5, 6) and d not in selected:
                 selected.append(d)
-                if len(selected) >= 4:
+                if len(selected) >= 8:
                     break
 
-    selected = sorted(selected[:4])
+    selected = sorted(selected[:8])
 
     form_name = "форма ВКПО" if season == "Зима" else "форма беж."
     form_count = counts.get(form_name, 0)
