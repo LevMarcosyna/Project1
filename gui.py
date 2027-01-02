@@ -18,7 +18,8 @@ from settings_window import SettingsWindow
 class LaundryApp(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Счётчик расхода порошка")
+        self.withdraw()
+        self.title("ПорошокPRO v1.0 — Счётчик расхода порошка")
         self.geometry("1050x850")
         self.configure(bg="#F4F6F9")
 
@@ -44,6 +45,12 @@ class LaundryApp(tk.Tk):
 
         self.create_menu()
         self.create_widgets()
+        self.after(60, lambda: SplashScreen(self, on_finish=self._after_splash))
+
+    def _after_splash(self):
+        self.deiconify()
+        self.lift()
+        self.focus_force()
 
     def create_menu(self):
         menubar = tk.Menu(self)
@@ -63,8 +70,10 @@ class LaundryApp(tk.Tk):
         self.config(menu=menubar)
 
     def create_widgets(self):
+        self._create_banner()
+
         table_frame = tk.Frame(self, bg="#F4F6F9")
-        table_frame.pack(fill="both", expand=True, padx=20, pady=(20, 10))
+        table_frame.pack(fill="both", expand=True, padx=20, pady=(10, 10))
 
         columns = ("name", "costume", "socks", "tshirt", "shorts", "form", "total")
         self.tree = ttk.Treeview(table_frame, columns=columns, show="headings", height=15)
@@ -136,9 +145,43 @@ class LaundryApp(tk.Tk):
         btn_style = {"font": ("Segoe UI", 11, "bold"), "relief": "flat", "bd": 0, "height": 2, "cursor": "hand2"}
 
         tk.Button(btn_frame, text="АВТОБАЛАНС", bg="#4CAF50", fg="white", activebackground="#45a049", command=self.autobalance, **btn_style).pack(side="left", expand=True, fill="x", padx=5)
-        tk.Button(btn_frame, text="СОЗДАТЬ ЖУРНАЛ (DOCX)", bg="#2196F3", fg="white", activebackground="#1e88e5", command=self.generate_and_export_journal, **btn_style).pack(side="left", expand=True, fill="x", padx=5)
 
         self.update_season_from_date()
+
+    def _create_banner(self):
+        banner = tk.Frame(self, bg="#1F2D3D", height=78)
+        banner.pack(fill="x")
+        banner.pack_propagate(False)
+
+        c = tk.Canvas(banner, bg="#1F2D3D", height=78, highlightthickness=0)
+        c.pack(fill="both", expand=True)
+        self._banner_canvas = c
+        c.bind("<Configure>", lambda e: self._draw_banner())
+        self.after(60, self._draw_banner)
+
+    def _draw_banner(self):
+        c = self._banner_canvas
+        c.delete("all")
+        w = c.winfo_width()
+        if w < 100:
+            w = 1000
+        cx = w // 2
+
+        ex = cx - 190
+        c.create_rectangle(ex, 18, ex + 52, 62, fill="#FFFFFF", outline="#4A90E2", width=2)
+        c.create_oval(ex + 11, 29, ex + 41, 59, fill="#AED6F1", outline="#4A90E2", width=2)
+        c.create_oval(ex + 16, 34, ex + 36, 54, fill="#D6EAF8", outline="#5DADE2", width=1)
+
+        c.create_oval(ex + 58, 14, ex + 70, 26, outline="#F4D03F", width=2)
+        c.create_oval(ex + 72, 28, ex + 80, 36, outline="#F4D03F", width=2)
+        c.create_oval(ex + 54, 30, ex + 62, 38, outline="#F4D03F", width=2)
+
+        c.create_text(cx, 26, text="ПорошокPRO",
+                      fill="#FFFFFF", font=("Segoe UI", 18, "bold"), anchor="center")
+        c.create_text(cx, 52, text="v1.0 — Счётчик расхода порошка",
+                      fill="#AED6F1", font=("Segoe UI", 10), anchor="center")
+
+        c.create_line(0, 76, w, 76, fill="#4A90E2", width=2)
 
     def update_season_from_date(self, event=None):
         try:
@@ -173,10 +216,16 @@ class LaundryApp(tk.Tk):
             messagebox.showerror("Ошибка", "Не удалось определить кодировку файла.")
             return
         self.names = names
+        self.balanced_counts = None
+        self.schedule = []
         self.tree.delete(*self.tree.get_children())
         for name in self.names:
             self.tree.insert("", "end", values=(name, 0, 0, 0, 0, 0, 0))
-        messagebox.showinfo("Успех", f"Загружено {len(self.names)} человек.")
+        self.lbl_weight.config(text="Вес: 0.00000")
+        self.lbl_powder.config(text="Порошок: 0.00000")
+        self.lbl_total_items.config(text="Всего вещей: 0")
+        self.lbl_per_day.config(text="Вещей на день: 0.00")
+        messagebox.showinfo("Успех", f"Загружено {len(self.names)} человек.\nНажмите «АВТОБАЛАНС» для пересчёта.")
 
     def import_platoon(self, num):
         filepath = filedialog.askopenfilename(filetypes=[("Text files", "*.txt")])
@@ -187,7 +236,17 @@ class LaundryApp(tk.Tk):
             messagebox.showerror("Ошибка", "Не удалось определить кодировку файла.")
             return
         self.platoon_names[num] = names
-        messagebox.showinfo("Успех", f"Взвод {num}: загружено {len(names)} человек.")
+        self.balanced_counts = None
+        self.schedule = []
+        self.lbl_weight.config(text="Вес: 0.00000")
+        self.lbl_powder.config(text="Порошок: 0.00000")
+        self.lbl_total_items.config(text="Всего вещей: 0")
+        self.lbl_per_day.config(text="Вещей на день: 0.00")
+        if self.names:
+            self.tree.delete(*self.tree.get_children())
+            for name in self.names:
+                self.tree.insert("", "end", values=(name, 0, 0, 0, 0, 0, 0))
+        messagebox.showinfo("Успех", f"Взвод {num}: загружено {len(names)} человек.\nНажмите «АВТОБАЛАНС» для пересчёта.")
 
     def open_settings(self):
         SettingsWindow(self)
@@ -207,7 +266,7 @@ class LaundryApp(tk.Tk):
         season = self.season_var.get()
         items = self.settings[season]
         n = len(self.names)
-        form_limit = 20 if n <= 20 else 40
+        form_limit = 2 * n
 
         counts = compute_counts(self.settings, n, start_dt, end_dt, season, form_limit)
         self.balanced_counts = counts
@@ -257,7 +316,7 @@ class LaundryApp(tk.Tk):
             return
 
         season = self.season_var.get()
-        self.schedule = generate_schedule(self.balanced_counts, self.names, start_dt, end_dt, season)
+        self.schedule = generate_schedule(self.balanced_counts, self.names, start_dt, end_dt, season, self.platoon_var.get())
 
         month_name = MONTHS_RU[end_dt.month - 1].lower()
         filename = f"Журнал {self.platoon_var.get()} взвод {month_name.capitalize()} {season}.docx"
@@ -296,10 +355,40 @@ class LaundryApp(tk.Tk):
         messagebox.showinfo("Успех", f"Рапорт сохранен:\n{filepath}")
 
     def create_report_and_razdatka(self):
+        if not self.platoon_names[1]:
+            filepath = filedialog.askopenfilename(
+                title="Выберите список 1 взвода",
+                filetypes=[("Text files", "*.txt")]
+            )
+            if not filepath:
+                return
+            names = read_names_file(filepath)
+            if names is None:
+                messagebox.showerror("Ошибка", "Не удалось определить кодировку файла (1 взвод).")
+                return
+            self.platoon_names[1] = names
+
+        if not self.platoon_names[2]:
+            filepath = filedialog.askopenfilename(
+                title="Выберите список 2 взвода",
+                filetypes=[("Text files", "*.txt")]
+            )
+            if not filepath:
+                return
+            names = read_names_file(filepath)
+            if names is None:
+                messagebox.showerror("Ошибка", "Не удалось определить кодировку файла (2 взвод).")
+                return
+            self.platoon_names[2] = names
+
         p1 = self.platoon_names[1]
         p2 = self.platoon_names[2]
-        if not p1 or not p2:
-            messagebox.showwarning("Внимание", "Сначала загрузите списки 1 и 2 взвода!")
+        all_names = p1 + p2
+        names_str = "\n".join(all_names)
+        if not messagebox.askyesno(
+            "Подтверждение",
+            f"Список всей роты загружен, создаём раздатку?\n\n{names_str}"
+        ):
             return
 
         try:
@@ -313,10 +402,10 @@ class LaundryApp(tk.Tk):
         month_name = MONTHS_RU[month_idx - 1].lower()
         year = end_dt.year
         season = season_by_month(month_idx)
-        total_names = p1 + p2
+        total_names = all_names
         total_people = len(total_names)
 
-        form_limit = 20 if total_people <= 20 else 40
+        form_limit = 2 * total_people
         counts = compute_counts(self.settings, total_people, start_dt, end_dt, season, form_limit)
 
         folder = filedialog.askdirectory(title="Выберите папку для сохранения документов")
@@ -341,6 +430,65 @@ class LaundryApp(tk.Tk):
             return
 
         messagebox.showinfo("Успех", f"Документы сохранены:\n{report_path}\n{razd_path}")
+
+
+class SplashScreen(tk.Toplevel):
+    MESSAGES = [
+        (0, 33, "Взвешиваем порошок…"),
+        (33, 66, "Засыпаем в стиральную машинку…"),
+        (66, 101, "Запускаем…"),
+    ]
+
+    def __init__(self, master, on_finish=None):
+        super().__init__(master)
+        self.on_finish = on_finish
+        self.overrideredirect(True)
+
+        w, h = 420, 200
+        sw = self.winfo_screenwidth()
+        sh = self.winfo_screenheight()
+        x = (sw - w) // 2
+        y = (sh - h) // 2
+        self.geometry(f"{w}x{h}+{x}+{y}")
+        self.configure(bg="#1F2D3D")
+
+        tk.Label(self, text="ПорошокPRO", bg="#1F2D3D", fg="#FFFFFF",
+                 font=("Segoe UI", 22, "bold")).pack(pady=(26, 2))
+        tk.Label(self, text="v1.0 — Счётчик расхода порошка", bg="#1F2D3D",
+                 fg="#AED6F1", font=("Segoe UI", 10)).pack()
+
+        self.msg_label = tk.Label(self, text="", bg="#1F2D3D", fg="#F4D03F",
+                                  font=("Segoe UI", 10))
+        self.msg_label.pack(pady=(16, 8))
+
+        self.progress = ttk.Progressbar(self, mode="determinate",
+                                        length=340, maximum=100)
+        self.progress.pack(pady=(0, 18))
+
+        self._p = 0.0
+        self.after(60, self._tick)
+
+    def _current_message(self):
+        for a, b, msg in self.MESSAGES:
+            if a <= self._p < b:
+                return msg
+        return self.MESSAGES[-1][2]
+
+    def _tick(self):
+        self._p += random.uniform(2.0, 5.0)
+        if self._p > 100:
+            self._p = 100
+        self.progress["value"] = self._p
+        self.msg_label.config(text=self._current_message())
+        if self._p >= 100:
+            self.after(280, self._finish)
+        else:
+            self.after(90, self._tick)
+
+    def _finish(self):
+        if self.on_finish:
+            self.on_finish()
+        self.destroy()
 
 
 if __name__ == "__main__":
