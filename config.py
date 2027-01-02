@@ -37,8 +37,11 @@ SETTINGS_FILE = os.path.join(get_app_dir(), "settings.json")
 
 
 def resource_path(name):
-    if hasattr(sys, "_MEIPASS"):
-        return os.path.join(sys._MEIPASS, name)
+    base = getattr(sys, "_MEIPASS", None)
+    if base:
+        p = os.path.join(base, name)
+        if os.path.exists(p):
+            return p
     return os.path.join(get_app_dir(), name)
 
 
@@ -47,7 +50,6 @@ def normalize_settings(settings):
         items = settings[season]
         new_items = {}
         for k, v in items.items():
-            # миграция старого ключа "Костюм сп." -> "костюм сп."
             if k == "Костюм сп." and "костюм сп." in items:
                 continue
             new_k = "костюм сп." if k == "Костюм сп." else k
