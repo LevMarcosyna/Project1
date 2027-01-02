@@ -39,37 +39,3 @@ def distribute_daily(total, days):
     for i in indices[:rem]:
         arr[i] += 1
     return arr
-
-
-def distribute_random(total, days, variance=0.5, min_val=1):
-    """Случайно распределяет total на days частей с суммой total.
-    variance — доля разброса от среднего (0.5 = ±50%)."""
-    if days <= 0:
-        return []
-    if days == 1:
-        return [total]
-
-    avg = total / days
-    lo = max(min_val, int(avg * (1 - variance)))
-    hi = max(lo + 1, int(avg * (1 + variance)))
-
-    weights = [random.randint(lo, hi) for _ in range(days)]
-    s = sum(weights)
-    arr = [max(min_val, round(w * total / s)) for w in weights]
-
-    diff = total - sum(arr)
-    order = list(range(days))
-    random.shuffle(order)
-    i = 0
-    while diff != 0 and i < days * 100:
-        j = order[i % days]
-        if diff > 0:
-            arr[j] += 1
-            diff -= 1
-        else:
-            if arr[j] > min_val:
-                arr[j] -= 1
-                diff += 1
-        i += 1
-
-    return arr
