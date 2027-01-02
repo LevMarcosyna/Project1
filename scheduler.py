@@ -57,7 +57,7 @@ def randomize_sequence(seq, max_run=3, attempts=2000):
     return seq
 
 
-def generate_schedule(counts, names, start_dt, end_dt, season):
+def generate_schedule(counts, names, start_dt, end_dt, season, platoon=2):
     form_name = "форма ВКПО" if season == "Зима" else "форма беж."
 
     dates = []
@@ -68,13 +68,33 @@ def generate_schedule(counts, names, start_dt, end_dt, season):
 
     days_count = len(dates)
 
+    target_weekday = 5 if int(platoon) == 2 else 6
+    target_days = [i for i, d in enumerate(dates) if d.weekday() == target_weekday][:4]
+
     forms_per_day = [0] * days_count
+    form_assignments = {}
     forms_left = counts.get(form_name, 0)
-    for i, date in enumerate(dates):
-        if date.weekday() == 5 and forms_left > 0:
-            take = min(10, forms_left)
-            forms_per_day[i] = take
-            forms_left -= take
+
+    if target_days and forms_left > 0 and names:
+        base = forms_left // len(target_days)
+        rem = forms_left % len(target_days)
+        for k, idx in enumerate(target_days):
+            forms_per_day[idx] = base + (1 if k < rem else 0)
+
+        n = len(names)
+        half = n // 2
+        group1 = names[:half]
+        group2 = names[half:]
+        for event_num, idx in enumerate(target_days):
+            cnt = forms_per_day[idx]
+            if cnt == 0:
+                continue
+            group = group1 if event_num % 2 == 0 else group2
+            assigned = group[:cnt]
+            if len(assigned) < cnt:
+                other = group2 if event_num % 2 == 0 else group1
+                assigned = assigned + other[:cnt - len(assigned)]
+            form_assignments[idx] = assigned
 
     others_counts = {k: v for k, v in counts.items() if k != form_name and v > 0}
     others_seq = build_nonform_sequence(others_counts, max_run=3)
@@ -110,7 +130,9 @@ def generate_schedule(counts, names, start_dt, end_dt, season):
     pos = 0
 
     for i, date in enumerate(dates):
+        date_str = date.strftime("%d.%m.%Y")
         day_items = []
+
         if forms_per_day[i] > 0:
             day_items.extend([form_name] * forms_per_day[i])
 
@@ -118,10 +140,16 @@ def generate_schedule(counts, names, start_dt, end_dt, season):
         day_items.extend(others_seq[pos:pos + cnt])
         pos += cnt
 
+        assigned = form_assignments.get(i, [])
+        assigned_idx = 0
+
         for item in day_items:
-            name = names[name_idx % len(names)]
-            display_item = "костюм сп." if item == "Костюм сп." else item
-            schedule.append((date.strftime("%d.%m.%Y"), name, display_item))
-            name_idx += 1
+            if item == form_name and assigned_idx < len(assigned):
+                person = assigned[assigned_idx]
+                assigned_idx += 1
+            else:
+                person = names[name_idx % len(names)]
+                name_idx += 1
+            schedule.append((date_str, person, item))
 
     return schedule
